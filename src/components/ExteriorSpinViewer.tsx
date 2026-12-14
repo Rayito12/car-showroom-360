@@ -90,22 +90,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     }
 
     let count = 0;
-    const loadNext = (idx: number) => {
-      if (cancelled || idx >= order.length) return;
-      const url = getFrameUrl(car.exterior, order[idx]);
-      const img = new Image();
-      img.onload = img.onerror = () => {
-        if (cancelled) return;
-        preloadedRef.current.add(url);
-        count += 1;
-        setLoadedCount(count);
-        loadNext(idx + 1);
-      };
-      img.src = url;
-    };
-
-    // Kick off 4 parallel preload streams for snappy loading
-    const concurrency = Math.min(4, order.length);
+    const concurrency = Math.min(2, order.length);
     let cursor = 0;
     const worker = () => {
       if (cancelled || cursor >= order.length) return;
@@ -117,7 +102,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
         preloadedRef.current.add(url);
         count += 1;
         setLoadedCount(count);
-        worker();
+        window.setTimeout(worker, 20);
       };
       img.src = url;
     };

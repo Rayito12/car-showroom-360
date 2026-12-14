@@ -73,6 +73,11 @@ const ShowroomShell: React.FC = () => {
     };
   }, []);
 
+  // Reset scroll to top whenever switching views so top controls are always visible
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [screen]);
+
   // Discreet keyboard shortcut Ctrl+Shift+U for dealership staff
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
