@@ -3,13 +3,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
-  Fuel,
-  Gauge,
   LayoutGrid,
-  MapPin,
   Orbit,
+  SlidersHorizontal,
   Sparkles,
-  Zap,
+  X,
 } from 'lucide-react';
 import type { CarConfig } from '../types/car';
 import { formatCurrencyEur, formatNumber, useI18n } from '../i18n/I18nContext';
@@ -30,6 +28,8 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
 }) => {
   const { t, locale, localize } = useI18n();
   const [viewMode, setViewMode] = useState<'wheel' | 'grid'>('wheel');
+  /** Contextual GT7 side-pane starts closed for a serene, clutter-free initial view */
+  const [specsOpen, setSpecsOpen] = useState(false);
   const swipeStartX = useRef<number | null>(null);
 
   const selectedIndex = Math.max(
@@ -38,24 +38,29 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
   );
   const activeCar = cars[selectedIndex] ?? cars[0];
 
-  const stepSelection = (delta: number) => {
+  const stepSelection = (delta: number, openContextualSpecs = false) => {
     if (cars.length === 0) return;
     const nextIdx = (selectedIndex + delta + cars.length) % cars.length;
     onSelectCar(cars[nextIdx].id);
+    if (openContextualSpecs) setSpecsOpen(true);
   };
 
-  // Keyboard ← / → support in Gran Turismo Wheel mode
+  // Weighted keyboard navigation in Wheel mode + Escape to close side-pane
   useEffect(() => {
-    if (viewMode !== 'wheel') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'ArrowLeft') stepSelection(-1);
-      if (e.key === 'ArrowRight') stepSelection(1);
+      if (e.key === 'Escape' && specsOpen) {
+        setSpecsOpen(false);
+        return;
+      }
+      if (viewMode !== 'wheel') return;
+      if (e.key === 'ArrowLeft') stepSelection(-1, true);
+      if (e.key === 'ArrowRight') stepSelection(1, true);
       if (e.key === 'Enter' && activeCar) onInspectCar(activeCar.id);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [viewMode, selectedIndex, cars, activeCar]);
+  }, [viewMode, selectedIndex, cars, activeCar, specsOpen]);
 
   if (!activeCar) return null;
 
@@ -72,29 +77,29 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
         ];
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 pb-10 pt-5 sm:px-6 lg:px-8 space-y-6">
-      {/* Garage Subheader & Mode Toggle */}
+    <div className="relative mx-auto w-full max-w-[1440px] px-4 pb-12 pt-6 sm:px-8 lg:px-10 space-y-8">
+      {/* Minimalist GT7 Museum Top Strip */}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-amber-400/90 font-semibold">
-            <span>{t.garage.vehiclesCount(cars.length)}</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-medium uppercase tracking-[0.26em] text-zinc-500">
+            {t.garage.vehiclesCount(cars.length)}
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-light tracking-[0.04em] text-white">
             {t.garage.title}
           </h1>
-          <p className="text-xs sm:text-sm text-zinc-400">
+          <p className="text-xs text-zinc-500 tracking-wide">
             {viewMode === 'wheel' ? t.garage.subtitleWheel : t.garage.subtitleGrid}
           </p>
         </div>
 
-        {/* Wheel ⇄ Grid View Mode Switcher */}
-        <div className="inline-flex items-center rounded-xl border border-white/10 bg-zinc-900/80 p-1 backdrop-blur">
+        {/* Monochromatic Wheel ⇄ Grid Mode Switcher */}
+        <div className="inline-flex items-center rounded-full border border-white/10 bg-zinc-950/70 p-1 backdrop-blur-md">
           <button
             type="button"
             onClick={() => setViewMode('wheel')}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium tracking-wider uppercase transition duration-300 gt-ease cursor-pointer ${
               viewMode === 'wheel'
-                ? 'bg-amber-400 text-zinc-950 shadow'
+                ? 'bg-white text-zinc-950 shadow-sm'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
@@ -104,9 +109,9 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('grid')}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium tracking-wider uppercase transition duration-300 gt-ease cursor-pointer ${
               viewMode === 'grid'
-                ? 'bg-amber-400 text-zinc-950 shadow'
+                ? 'bg-white text-zinc-950 shadow-sm'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
@@ -116,269 +121,377 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
         </div>
       </div>
 
-      {/* ===================== GRAN TURISMO 3-CAR WHEEL MODE ===================== */}
-      {viewMode === 'wheel' && (
-        <div
-          className="relative overflow-hidden rounded-3xl border border-white/10 bg-zinc-950/75 p-4 sm:p-8 shadow-2xl backdrop-blur"
-          onPointerDown={(e) => {
-            swipeStartX.current = e.clientX;
-          }}
-          onPointerUp={(e) => {
-            if (swipeStartX.current === null) return;
-            const dx = e.clientX - swipeStartX.current;
-            swipeStartX.current = null;
-            if (Math.abs(dx) > 48) {
-              stepSelection(dx < 0 ? 1 : -1);
-            }
-          }}
-        >
-          {/* Ambient overhead studio spotlight */}
-          <div className="pointer-events-none absolute -top-24 left-1/2 h-72 w-[560px] -translate-x-1/2 rounded-full bg-amber-400/10 blur-3xl" />
-
-          {/* 3-Car Turntable Wheel Row */}
-          <div className="relative flex items-center justify-between gap-2 sm:gap-4 py-2 sm:py-4">
-            <button
-              type="button"
-              onClick={() => stepSelection(-1)}
-              aria-label="Previous vehicle"
-              className="z-20 flex h-10 w-10 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-full border border-white/15 bg-zinc-900/90 text-zinc-200 transition hover:border-amber-400/70 hover:text-amber-300 cursor-pointer shadow-lg"
+      {/* Main Content + Contextual GT7 Side-Pane Layout */}
+      <div className="relative flex flex-col lg:flex-row items-stretch gap-6">
+        {/* Primary Presentation Stage */}
+        <div className="flex-1 min-w-0 transition-all duration-500 gt-ease">
+          {/* ===================== GT7 3-CAR WHEEL MODE ===================== */}
+          {viewMode === 'wheel' && (
+            <div
+              className="relative overflow-hidden rounded-3xl border border-white/[0.07] bg-zinc-950/60 px-3 py-6 sm:px-8 sm:py-10 backdrop-blur-xl"
+              onPointerDown={(e) => {
+                swipeStartX.current = e.clientX;
+              }}
+              onPointerUp={(e) => {
+                if (swipeStartX.current === null) return;
+                const dx = e.clientX - swipeStartX.current;
+                swipeStartX.current = null;
+                if (Math.abs(dx) > 48) {
+                  stepSelection(dx < 0 ? 1 : -1, true);
+                }
+              }}
             >
-              <ChevronLeft className="h-5 w-5 sm:h-6 sm:w-6" />
-            </button>
+              {/* Soft Neutral Overhead Museum Spotlight */}
+              <div className="pointer-events-none absolute -top-28 left-1/2 h-80 w-[680px] -translate-x-1/2 rounded-full bg-white/[0.045] blur-3xl" />
 
-            <div className="grid flex-1 grid-cols-1 md:grid-cols-12 items-center gap-3 sm:gap-5">
-              {wheelSlots.map(({ car, role }) => {
-                const isCenter = role === 'center';
-                return (
-                  <div
-                    key={`${role}-${car.id}`}
+              {/* 3 Visible Vehicles on Turntable Arc */}
+              <div className="relative flex items-center justify-between gap-2 sm:gap-5 py-2 sm:py-6">
+                <button
+                  type="button"
+                  onClick={() => stepSelection(-1, true)}
+                  aria-label="Previous vehicle"
+                  className="z-20 flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-black/60 text-zinc-300 transition duration-300 gt-ease hover:border-white/60 hover:text-white cursor-pointer backdrop-blur"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+
+                <div
+                  key={activeCar.id}
+                  className="gt-stage-fade grid flex-1 grid-cols-1 md:grid-cols-12 items-center gap-3 sm:gap-6"
+                >
+                  {wheelSlots.map(({ car, role }) => {
+                    const isCenter = role === 'center';
+                    return (
+                      <div
+                        key={`${role}-${car.id}`}
+                        onClick={() => {
+                          if (isCenter) setSpecsOpen(true);
+                          else {
+                            onSelectCar(car.id);
+                            setSpecsOpen(true);
+                          }
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            if (isCenter) onInspectCar(car.id);
+                            else {
+                              onSelectCar(car.id);
+                              setSpecsOpen(true);
+                            }
+                          }
+                        }}
+                        className={`group relative rounded-2xl transition-all duration-700 gt-ease cursor-pointer outline-none ${
+                          isCenter
+                            ? 'md:col-span-6 z-10 scale-100 border border-white/25 bg-zinc-900/50 p-2 sm:p-2.5 shadow-[0_24px_80px_rgba(0,0,0,0.85)]'
+                            : 'hidden md:block md:col-span-3 scale-[0.88] opacity-40 hover:opacity-75 border border-white/[0.06] bg-zinc-950/50 p-1.5'
+                        }`}
+                      >
+                        <CarHeroVisual car={car} lightsOn={isCenter} />
+
+                        {!isCenter && (
+                          <div className="mt-2.5 px-1 text-center">
+                            <p className="text-[11px] uppercase tracking-[0.16em] text-zinc-500">
+                              {car.year} {car.make}
+                            </p>
+                            <p className="text-xs font-light tracking-wide text-zinc-300 truncate">
+                              {car.model}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => stepSelection(1, true)}
+                  aria-label="Next vehicle"
+                  className="z-20 flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-black/60 text-zinc-300 transition duration-300 gt-ease hover:border-white/60 hover:text-white cursor-pointer backdrop-blur"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Studio Floor Horizon Reflection Line */}
+              <div className="mx-auto mt-2 h-px w-3/4 studio-floor-line" />
+
+              {/* Minimalist Pagination Indicators */}
+              <div className="mt-5 flex items-center justify-center gap-2">
+                {cars.map((car, idx) => (
+                  <button
+                    key={car.id}
+                    type="button"
                     onClick={() => {
-                      if (isCenter) onInspectCar(car.id);
-                      else onSelectCar(car.id);
+                      onSelectCar(car.id);
+                      setSpecsOpen(true);
                     }}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        if (isCenter) onInspectCar(car.id);
-                        else onSelectCar(car.id);
-                      }
-                    }}
-                    className={`group relative rounded-2xl transition-all duration-500 cursor-pointer outline-none ${
-                      isCenter
-                        ? 'md:col-span-6 z-10 scale-100 border-2 border-amber-400/80 bg-zinc-900/90 p-2.5 sm:p-3 shadow-[0_0_50px_rgba(245,158,11,0.18)]'
-                        : 'hidden md:block md:col-span-3 scale-90 opacity-50 hover:opacity-80 border border-white/10 bg-zinc-900/45 p-2'
+                    aria-label={car.model}
+                    className={`h-1 rounded-full transition-all duration-500 gt-ease cursor-pointer ${
+                      idx === selectedIndex ? 'w-10 bg-white' : 'w-2 bg-zinc-700 hover:bg-zinc-500'
+                    }`}
+                  />
+                ))}
+              </div>
+
+              {/* Unobtrusive Museum Title & Primary Action Bar */}
+              <div className="mt-7 flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-t border-white/[0.07] pt-6">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2.5 text-[11px] uppercase tracking-[0.22em] text-zinc-400">
+                    <span>{activeCar.year}</span>
+                    <span>·</span>
+                    <span>{activeCar.make}</span>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full border border-white/30"
+                        style={{ backgroundColor: activeCar.colorHex ?? '#52525b' }}
+                      />
+                      {localize(activeCar.color)}
+                    </span>
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-light tracking-[0.02em] text-white">
+                    {activeCar.model}
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="mr-2 font-mono text-lg sm:text-xl font-light tracking-tight text-zinc-200">
+                    {formatCurrencyEur(activeCar.priceEur, locale)}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => setSpecsOpen((v) => !v)}
+                    className={`inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-xs font-medium uppercase tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
+                      specsOpen
+                        ? 'border-white/50 bg-white/10 text-white'
+                        : 'border-white/15 bg-transparent text-zinc-300 hover:border-white/40 hover:text-white'
                     }`}
                   >
-                    <CarHeroVisual car={car} lightsOn={isCenter} />
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    {specsOpen ? t.garage.hideSpecs : t.garage.specsButton}
+                  </button>
 
-                    <div className="mt-2.5 flex items-center justify-between gap-2 px-1">
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-zinc-400">{car.year} {car.make}</p>
-                        <p className={`font-semibold truncate ${isCenter ? 'text-sm sm:text-base text-white' : 'text-xs text-zinc-200'}`}>
-                          {car.model}
-                        </p>
+                  <button
+                    type="button"
+                    onClick={() => onInspectCar(activeCar.id)}
+                    className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.16em] text-zinc-950 shadow-[0_0_32px_rgba(255,255,255,0.18)] transition duration-300 gt-ease hover:bg-zinc-200 active:scale-[0.98] cursor-pointer"
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    {t.garage.inspect360}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== GT7 GRID MODE (HEADLIGHTS ON WHEN SELECTED) ===================== */}
+          {viewMode === 'grid' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+              {cars.map((car) => {
+                const isSelected = car.id === selectedCarId;
+                return (
+                  <article
+                    key={car.id}
+                    onClick={() => {
+                      onSelectCar(car.id);
+                      setSpecsOpen(true);
+                    }}
+                    className={`group relative flex flex-col justify-between rounded-2xl p-4 transition-all duration-500 gt-ease cursor-pointer ${
+                      isSelected
+                        ? 'border border-white/75 bg-zinc-900/80 shadow-[0_0_50px_rgba(255,255,255,0.10)] -translate-y-1'
+                        : 'border border-white/[0.08] bg-zinc-950/70 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] tracking-[0.18em] text-zinc-500">
+                          {car.year}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.14em] transition ${
+                            isSelected
+                              ? 'bg-white/15 text-white border border-white/30'
+                              : 'bg-zinc-900/80 text-zinc-500 border border-white/5'
+                          }`}
+                        >
+                          {isSelected && <Sparkles className="h-2.5 w-2.5" />}
+                          {isSelected ? t.garage.selectedLightsOn : t.garage.clickToSelect}
+                        </span>
                       </div>
-                      <span className={`shrink-0 font-mono font-bold ${isCenter ? 'text-sm text-amber-300' : 'text-xs text-zinc-400'}`}>
-                        {formatCurrencyEur(car.priceEur, locale)}
-                      </span>
+
+                      <CarHeroVisual car={car} lightsOn={isSelected} />
+
+                      <div className="flex items-baseline justify-between gap-2 pt-1">
+                        <div className="min-w-0">
+                          <p className="text-[11px] uppercase tracking-[0.18em] text-zinc-500">
+                            {car.make}
+                          </p>
+                          <h3 className="text-base font-light tracking-wide text-white truncate">
+                            {car.model}
+                          </h3>
+                        </div>
+                        <span className="shrink-0 font-mono text-sm font-light text-zinc-200">
+                          {formatCurrencyEur(car.priceEur, locale)}
+                        </span>
+                      </div>
+
+                      {/* Subtle Color & Power Line */}
+                      <div className="flex items-center justify-between text-xs text-zinc-400">
+                        <span className="inline-flex items-center gap-1.5 truncate">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/30"
+                            style={{ backgroundColor: car.colorHex ?? '#52525b' }}
+                          />
+                          <span className="truncate">{localize(car.color)}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-zinc-300">
+                          {car.powerHp} {locale === 'es-ES' ? 'CV' : 'HP'}
+                        </span>
+                      </div>
                     </div>
 
-                    {isCenter && (
-                      <div className="pointer-events-none absolute top-4 left-4 flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-zinc-950/80 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-amber-300 backdrop-blur">
-                        <Sparkles className="h-3 w-3" />
-                        {t.garage.selectedLightsOn}
-                      </div>
-                    )}
-                  </div>
+                    <div className="mt-4 pt-3 border-t border-white/[0.07]">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectCar(car.id);
+                          onInspectCar(car.id);
+                        }}
+                        className={`w-full inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
+                          isSelected
+                            ? 'bg-white text-zinc-950 hover:bg-zinc-200'
+                            : 'bg-white/[0.06] text-zinc-300 hover:bg-white/15 hover:text-white'
+                        }`}
+                      >
+                        <Compass className="h-3.5 w-3.5" />
+                        {t.garage.inspect360}
+                      </button>
+                    </div>
+                  </article>
                 );
               })}
             </div>
+          )}
+        </div>
 
-            <button
-              type="button"
-              onClick={() => stepSelection(1)}
-              aria-label="Next vehicle"
-              className="z-20 flex h-10 w-10 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-full border border-white/15 bg-zinc-900/90 text-zinc-200 transition hover:border-amber-400/70 hover:text-amber-300 cursor-pointer shadow-lg"
-            >
-              <ChevronRight className="h-5 w-5 sm:h-6 sm:w-6" />
-            </button>
-          </div>
-
-          {/* Mobile prev/next indicator dots */}
-          <div className="mt-3 flex items-center justify-center gap-2">
-            {cars.map((car, idx) => (
-              <button
-                key={car.id}
-                type="button"
-                onClick={() => onSelectCar(car.id)}
-                aria-label={car.model}
-                className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                  idx === selectedIndex ? 'w-8 bg-amber-400' : 'w-2 bg-zinc-700 hover:bg-zinc-500'
-                }`}
-              />
-            ))}
-          </div>
-
-          {/* Gran Turismo Bottom Spec Bar & Primary Inspect CTA */}
-          <div className="mt-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5 border-t border-white/10 pt-6">
-            <div className="space-y-2.5 min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="rounded-md bg-amber-400/15 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300">
-                  {activeCar.year}
-                </span>
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-                  {activeCar.make} {activeCar.model}
-                </h2>
-                {activeCar.trim && (
-                  <span className="text-xs text-zinc-400">· {activeCar.trim}</span>
-                )}
+        {/* ===================== CONTEXTUAL GT7 TECHNICAL SPECS SIDE-PANE ===================== */}
+        {specsOpen && (
+          <aside className="gt-stage-fade w-full lg:w-[340px] shrink-0 rounded-3xl border border-white/10 bg-zinc-950/85 p-6 backdrop-blur-2xl flex flex-col justify-between gap-6">
+            <div className="space-y-5">
+              <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-4">
+                <div>
+                  <p className="text-[10px] uppercase tracking-[0.24em] text-zinc-500">
+                    {t.garage.specsTitle}
+                  </p>
+                  <h3 className="mt-1 text-lg font-light tracking-wide text-white">
+                    {activeCar.make} {activeCar.model}
+                  </h3>
+                  {activeCar.trim && (
+                    <p className="text-xs text-zinc-400">{activeCar.trim}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSpecsOpen(false)}
+                  aria-label={t.garage.hideSpecs}
+                  className="rounded-full border border-white/10 p-1.5 text-zinc-400 hover:border-white/30 hover:text-white transition cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
 
-              <p className="max-w-2xl text-xs sm:text-sm text-zinc-400 leading-relaxed">
+              {/* GT7 Primary Telemetry Trio: Power · Drivetrain · Weight */}
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-2 py-3">
+                  <div className="text-[10px] uppercase tracking-[0.16em] text-zinc-500">
+                    {t.garage.powerLabel}
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-medium text-white">
+                    {activeCar.powerHp} {locale === 'es-ES' ? 'CV' : 'HP'}
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-2 py-3">
+                  <div className="text-[10px] uppercase tracking-[0.16em] text-zinc-500">
+                    {t.garage.weightLabel}
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-medium text-white">
+                    {activeCar.weightKg ? `${formatNumber(activeCar.weightKg, locale)} kg` : '—'}
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-2 py-3">
+                  <div className="text-[10px] uppercase tracking-[0.16em] text-zinc-500">
+                    {t.garage.mileageLabel}
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-medium text-white">
+                    {formatNumber(activeCar.mileageKm, locale)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Structured Hairline Specification Table */}
+              <dl className="divide-y divide-white/[0.06] text-xs">
+                <div className="flex items-center justify-between py-2.5 gap-3">
+                  <dt className="uppercase tracking-[0.14em] text-zinc-500">{t.garage.drivetrainLabel}</dt>
+                  <dd className="font-medium text-zinc-200 text-right">
+                    {activeCar.drivetrain ? localize(activeCar.drivetrain) : 'AWD'}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-2.5 gap-3">
+                  <dt className="uppercase tracking-[0.14em] text-zinc-500">{t.garage.colorLabel}</dt>
+                  <dd className="inline-flex items-center gap-2 font-medium text-zinc-200">
+                    <span
+                      className="h-3 w-3 rounded-full border border-white/30"
+                      style={{ backgroundColor: activeCar.colorHex ?? '#52525b' }}
+                    />
+                    {localize(activeCar.color)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-2.5 gap-3">
+                  <dt className="uppercase tracking-[0.14em] text-zinc-500">{t.garage.fuelLabel}</dt>
+                  <dd className="font-medium text-zinc-200 text-right">{localize(activeCar.fuel)}</dd>
+                </div>
+                <div className="flex items-center justify-between py-2.5 gap-3">
+                  <dt className="uppercase tracking-[0.14em] text-zinc-500">{t.garage.transmissionLabel}</dt>
+                  <dd className="font-medium text-zinc-200 text-right">
+                    {localize(activeCar.transmission)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-2.5 gap-3">
+                  <dt className="uppercase tracking-[0.14em] text-zinc-500">{t.garage.locationLabel}</dt>
+                  <dd className="font-medium text-zinc-200 text-right">{activeCar.location}</dd>
+                </div>
+              </dl>
+
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 {localize(activeCar.summary)}
               </p>
-
-              {/* Full Specs including Car Color */}
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900/80 px-2.5 py-1.5 text-zinc-200">
-                  <span
-                    className="h-3 w-3 rounded-full border border-white/30 shadow-inner"
-                    style={{ backgroundColor: activeCar.colorHex ?? '#475569' }}
-                  />
-                  <span className="text-zinc-400">{t.garage.colorLabel}:</span>
-                  <strong className="font-medium text-white">{localize(activeCar.color)}</strong>
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900/80 px-2.5 py-1.5 text-zinc-200">
-                  <Zap className="h-3.5 w-3.5 text-amber-400" />
-                  {activeCar.powerHp} {locale === 'es-ES' ? 'CV' : 'HP'}
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900/80 px-2.5 py-1.5 text-zinc-200">
-                  <Gauge className="h-3.5 w-3.5 text-sky-400" />
-                  {formatNumber(activeCar.mileageKm, locale)} km
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900/80 px-2.5 py-1.5 text-zinc-200">
-                  <Fuel className="h-3.5 w-3.5 text-emerald-400" />
-                  {localize(activeCar.fuel)}
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900/80 px-2.5 py-1.5 text-zinc-200">
-                  <MapPin className="h-3.5 w-3.5 text-zinc-400" />
-                  {activeCar.location}
-                </span>
-              </div>
             </div>
 
-            <div className="flex flex-row lg:flex-col items-center lg:items-end justify-between gap-3 shrink-0">
-              <div className="text-left lg:text-right">
-                <div className="font-mono text-2xl sm:text-3xl font-bold text-white">
+            <div className="space-y-3 border-t border-white/[0.08] pt-4">
+              <div className="flex items-baseline justify-between">
+                <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500">EUR</span>
+                <span className="font-mono text-2xl font-light text-white">
                   {formatCurrencyEur(activeCar.priceEur, locale)}
-                </div>
-                <div className="text-xs text-zinc-400">{localize(activeCar.transmission)}</div>
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => onInspectCar(activeCar.id)}
-                className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-bold text-zinc-950 shadow-[0_0_30px_rgba(251,191,36,0.3)] transition hover:bg-amber-300 active:scale-[0.98] cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-xs font-semibold uppercase tracking-[0.18em] text-zinc-950 transition duration-300 gt-ease hover:bg-zinc-200 cursor-pointer"
               >
                 <Compass className="h-4 w-4" />
                 {t.garage.inspect360}
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* ===================== GRID MODE (HEADLIGHTS ON WHEN SELECTED) ===================== */}
-      {viewMode === 'grid' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {cars.map((car) => {
-            const isSelected = car.id === selectedCarId;
-            return (
-              <article
-                key={car.id}
-                onClick={() => onSelectCar(car.id)}
-                className={`group relative flex flex-col justify-between rounded-2xl p-4 transition-all duration-300 cursor-pointer ${
-                  isSelected
-                    ? 'border-2 border-amber-400 bg-zinc-900/95 shadow-[0_0_45px_rgba(245,158,11,0.2)] -translate-y-1'
-                    : 'border border-white/10 bg-zinc-950/75 hover:border-white/25'
-                }`}
-              >
-                <div className="space-y-3">
-                  {/* Top Status Pill */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs text-zinc-400">{car.year}</span>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                        isSelected
-                          ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
-                          : 'bg-zinc-900 text-zinc-500 border border-white/5'
-                      }`}
-                    >
-                      {isSelected && <Sparkles className="h-3 w-3" />}
-                      {isSelected ? t.garage.selectedLightsOn : t.garage.clickToSelect}
-                    </span>
-                  </div>
-
-                  {/* Real Vehicle Image with Headlights ON when Selected */}
-                  <CarHeroVisual car={car} lightsOn={isSelected} />
-
-                  {/* Title & Price */}
-                  <div className="flex items-start justify-between gap-2 pt-1">
-                    <div className="min-w-0">
-                      <p className="text-xs text-zinc-400">{car.make}</p>
-                      <h3 className="text-base font-bold text-white truncate">{car.model}</h3>
-                    </div>
-                    <span className="shrink-0 font-mono text-base font-bold text-amber-300">
-                      {formatCurrencyEur(car.priceEur, locale)}
-                    </span>
-                  </div>
-
-                  {/* Specs including Car Color */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-300">
-                    <span className="inline-flex items-center gap-1.5 rounded-md bg-white/5 px-2 py-1">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full border border-white/30"
-                        style={{ backgroundColor: car.colorHex ?? '#475569' }}
-                      />
-                      {localize(car.color)}
-                    </span>
-                    <span className="rounded-md bg-white/5 px-2 py-1">
-                      {car.powerHp} {locale === 'es-ES' ? 'CV' : 'HP'}
-                    </span>
-                    <span className="rounded-md bg-white/5 px-2 py-1">
-                      {formatNumber(car.mileageKm, locale)} km
-                    </span>
-                    <span className="rounded-md bg-white/5 px-2 py-1">
-                      {localize(car.fuel)}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Action Button revealed when selected */}
-                <div className="mt-4 pt-3 border-t border-white/10">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectCar(car.id);
-                      onInspectCar(car.id);
-                    }}
-                    className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition cursor-pointer ${
-                      isSelected
-                        ? 'bg-amber-400 text-zinc-950 shadow-lg hover:bg-amber-300'
-                        : 'bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white'
-                    }`}
-                  >
-                    <Compass className="h-4 w-4" />
-                    {t.garage.inspect360}
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
+          </aside>
+        )}
+      </div>
     </div>
   );
 };

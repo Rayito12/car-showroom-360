@@ -76,6 +76,8 @@ export interface CarConfig {
   priceEur: number;
   mileageKm: number;
   powerHp: number;
+  drivetrain?: LocalizedText;
+  weightKg?: number;
   transmission: LocalizedText;
   fuel: LocalizedText;
   color: LocalizedText;

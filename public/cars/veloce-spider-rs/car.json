@@ -885,5 +885,10 @@
         }
       }
     ]
-  }
+  },
+  "drivetrain": {
+    "en": "MR (Mid-Rear RWD)",
+    "es-ES": "Propulsión trasera (RWD)"
+  },
+  "weightKg": 1415
 }

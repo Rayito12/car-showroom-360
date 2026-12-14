@@ -885,5 +885,10 @@
         }
       }
     ]
-  }
+  },
+  "drivetrain": {
+    "en": "Dual-Motor AWD",
+    "es-ES": "Tracción total bimotor"
+  },
+  "weightKg": 1980
 }

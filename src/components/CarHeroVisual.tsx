@@ -13,9 +13,9 @@ const DEFAULT_HEADLIGHTS = [
 ];
 
 /**
- * Renders the vehicle's real hero image (from car.heroFrame — works identically for
- * demo vehicles and worker-uploaded real car photos) with an interactive
- * Headlights-ON LED flare & volumetric beam overlay when selected.
+ * Renders the vehicle's real hero image inside a neutral museum studio frame
+ * with overhead softbox sheen, subtle floor reflection, and crisp 6000K LED
+ * headlight ignition + volumetric beam wash when selected.
  */
 export const CarHeroVisual: React.FC<CarHeroVisualProps> = ({
   car,
@@ -26,21 +26,30 @@ export const CarHeroVisual: React.FC<CarHeroVisualProps> = ({
 
   return (
     <div
-      className={`relative aspect-video w-full overflow-hidden rounded-xl bg-[#0b0e14] select-none ${className}`}
+      className={`relative aspect-video w-full overflow-hidden rounded-xl bg-[#0a0a0c] select-none ${className}`}
     >
       <img
         src={car.heroFrame}
         alt={`${car.year} ${car.make} ${car.model}`}
         draggable={false}
-        className={`h-full w-full object-cover transition-all duration-500 ${
-          lightsOn ? 'brightness-110 contrast-105 scale-[1.02]' : 'brightness-90'
+        className={`h-full w-full object-cover transition-all duration-700 gt-ease ${
+          lightsOn ? 'brightness-110 contrast-[1.06] scale-[1.025]' : 'brightness-[0.82] saturate-90'
         }`}
       />
 
-      {/* Subtle studio vignette */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-black/15" />
+      {/* Overhead neutral softbox light reflection */}
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(ellipse 65% 32% at 50% 0%, rgba(255,255,255,0.12), transparent 70%)',
+        }}
+      />
 
-      {/* Headlights ON LED ignition glow + volumetric forward beams */}
+      {/* Subtle studio ground shadow vignette */}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/10" />
+
+      {/* 6000K Neutral-White Xenon / Laser LED Headlights ON */}
       {lightsOn && (
         <div
           key={`lights-${car.id}`}
@@ -49,44 +58,44 @@ export const CarHeroVisual: React.FC<CarHeroVisualProps> = ({
         >
           {anchors.map((hl, idx) => (
             <React.Fragment key={idx}>
-              {/* Volumetric light cone projecting onto studio floor */}
+              {/* Soft volumetric light wash onto studio floor */}
               <div
                 className="headlight-beam absolute"
                 style={{
                   left: `${hl.x}%`,
                   top: `${hl.y}%`,
-                  width: '34%',
-                  height: '58%',
+                  width: '36%',
+                  height: '62%',
                   background:
-                    'radial-gradient(ellipse 55% 85% at 50% 6%, rgba(254, 249, 195, 0.52) 0%, rgba(253, 224, 71, 0.16) 45%, rgba(254, 249, 195, 0) 80%)',
+                    'radial-gradient(ellipse 52% 85% at 50% 5%, rgba(248, 250, 252, 0.50) 0%, rgba(226, 232, 240, 0.16) 46%, rgba(255, 255, 255, 0) 82%)',
                   mixBlendMode: 'screen',
                 }}
               />
-              {/* Bright LED DRL core flare */}
+              {/* Crisp 6000K LED DRL core flare */}
               <div
                 className="headlight-ignite absolute"
                 style={{
                   left: `${hl.x}%`,
                   top: `${hl.y}%`,
-                  width: '13%',
-                  height: '13%',
+                  width: '12%',
+                  height: '12%',
                   borderRadius: '9999px',
                   background:
-                    'radial-gradient(circle, rgba(255,255,255,0.98) 0%, rgba(254,249,195,0.88) 28%, rgba(251,191,36,0.32) 60%, rgba(251,191,36,0) 100%)',
-                  boxShadow: '0 0 22px 6px rgba(254, 243, 199, 0.72)',
+                    'radial-gradient(circle, rgba(255,255,255,1) 0%, rgba(241,245,249,0.88) 30%, rgba(203,213,225,0.28) 62%, rgba(255,255,255,0) 100%)',
+                  boxShadow: '0 0 24px 6px rgba(241, 245, 249, 0.72)',
                   mixBlendMode: 'screen',
                 }}
               />
-              {/* Horizontal crisp anamorphic LED flare streak */}
+              {/* Anamorphic optical lens flare streak */}
               <div
                 className="headlight-ignite absolute"
                 style={{
                   left: `${hl.x}%`,
                   top: `${hl.y}%`,
-                  width: '22%',
-                  height: '2.5px',
+                  width: '24%',
+                  height: '2px',
                   background:
-                    'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.95) 50%, transparent 100%)',
+                    'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.96) 50%, transparent 100%)',
                   mixBlendMode: 'screen',
                 }}
               />

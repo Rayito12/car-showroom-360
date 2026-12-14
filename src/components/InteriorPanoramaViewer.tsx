@@ -234,19 +234,19 @@ export const InteriorPanoramaViewer: React.FC<InteriorPanoramaViewerProps> = ({
         <button
           type="button"
           onClick={onBackToExterior}
-          className="inline-flex items-center gap-2 rounded-full bg-amber-400 px-4 py-2 text-xs font-bold text-zinc-950 shadow-xl transition hover:bg-amber-300 cursor-pointer"
+          className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-zinc-950 shadow-xl transition duration-300 gt-ease hover:bg-zinc-200 cursor-pointer"
         >
-          <ArrowLeft className="h-4 w-4" />
+          <ArrowLeft className="h-3.5 w-3.5" />
           {t.showroom.backToExterior}
         </button>
 
         <button
           type="button"
           onClick={toggleGyro}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold backdrop-blur transition cursor-pointer ${
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium uppercase tracking-[0.12em] backdrop-blur transition cursor-pointer ${
             gyroEnabled
-              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-              : 'border-white/15 bg-zinc-950/80 text-zinc-200 hover:border-white/30'
+              ? 'border-white bg-white/20 text-white'
+              : 'border-white/15 bg-zinc-950/80 text-zinc-200 hover:border-white/35'
           }`}
         >
           <Compass className="h-3.5 w-3.5" />
@@ -262,23 +262,23 @@ export const InteriorPanoramaViewer: React.FC<InteriorPanoramaViewerProps> = ({
 
       {/* Bottom Drag Hint */}
       {!selectedMarker && (
-        <div className="pointer-events-none absolute bottom-4 left-1/2 z-[110] -translate-x-1/2 rounded-full border border-white/10 bg-zinc-950/80 px-4 py-1.5 text-xs text-zinc-200 backdrop-blur whitespace-nowrap">
+        <div className="pointer-events-none absolute bottom-4 left-1/2 z-[110] -translate-x-1/2 rounded-full border border-white/10 bg-zinc-950/80 px-4 py-1.5 text-[11px] tracking-wide text-zinc-200 backdrop-blur whitespace-nowrap">
           {t.showroom.dragInterior}
         </div>
       )}
 
       {/* Selected Interior Hotspot Info Card */}
       {selectedMarker && (
-        <div className="absolute inset-x-4 bottom-4 z-[120] mx-auto max-w-xl rounded-2xl border border-amber-400/40 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur">
+        <div className="absolute inset-x-4 bottom-4 z-[120] mx-auto max-w-xl rounded-2xl border border-white/20 bg-zinc-950/95 p-5 shadow-2xl backdrop-blur-xl">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
-              <span className="inline-block rounded-md bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+              <span className="inline-block rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.18em] text-zinc-200">
                 {t.showroom.interior360}
               </span>
-              <h3 className="text-sm sm:text-base font-bold text-white">
+              <h3 className="text-sm sm:text-base font-light tracking-wide text-white">
                 {localize(selectedMarker.title)}
               </h3>
-              <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
                 {localize(selectedMarker.description)}
               </p>
             </div>
@@ -286,7 +286,7 @@ export const InteriorPanoramaViewer: React.FC<InteriorPanoramaViewerProps> = ({
               type="button"
               onClick={() => setSelectedMarker(null)}
               aria-label={t.modal.close}
-              className="rounded-lg border border-white/10 p-1.5 text-zinc-400 hover:text-white cursor-pointer"
+              className="rounded-full border border-white/10 p-1.5 text-zinc-400 hover:border-white/30 hover:text-white cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>

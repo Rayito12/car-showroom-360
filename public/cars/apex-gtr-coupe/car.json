@@ -885,5 +885,10 @@
         }
       }
     ]
-  }
+  },
+  "drivetrain": {
+    "en": "AWD (All-Wheel Drive)",
+    "es-ES": "Tracción total (AWD)"
+  },
+  "weightKg": 1540
 }

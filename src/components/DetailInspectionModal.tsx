@@ -52,9 +52,9 @@ export const DetailInspectionModal: React.FC<DetailInspectionModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="rounded-md bg-amber-400/15 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
+        <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.16em] text-zinc-200">
               {t.modal.categories[hotspot.category] ?? hotspot.category}
             </span>
             {hotspot.severity && (
