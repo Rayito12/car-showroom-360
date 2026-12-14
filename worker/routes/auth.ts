@@ -1,0 +1,245 @@
+import { Hono } from 'hono';
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import type { Context, Next } from 'hono';
+import type { HonoVariables, TenantRow, UserRow, WorkerEnv } from '../types';
+import { randomToken, sha256Hex, signJwt, verifyJwt } from '../lib/crypto';
+import { rateLimitMiddleware } from '../middleware/rateLimit';
+
+const SESSION_COOKIE = 'cs360_session';
+const MAGIC_LINK_TTL_MINUTES = 15;
+
+function getJwtSecret(env: WorkerEnv): string {
+  if (!env.JWT_SECRET) {
+    throw new Error('JWT_SECRET is not configured');
+  }
+  return env.JWT_SECRET;
+}
+
+export async function requireAuth(
+  c: Context<{ Bindings: WorkerEnv; Variables: HonoVariables }>,
+  next: Next,
+) {
+  const cookieToken = getCookie(c, SESSION_COOKIE);
+  const authHeader = c.req.header('Authorization');
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+  const token = cookieToken || bearerToken;
+
+  if (!token || !c.env.JWT_SECRET) {
+    return c.json({ error: 'unauthorized', message: 'Authentication required.' }, 401);
+  }
+
+  const session = await verifyJwt(token, c.env.JWT_SECRET);
+  if (!session) {
+    return c.json({ error: 'invalid_session', message: 'Session expired or invalid.' }, 401);
+  }
+
+  c.set('session', session);
+  await next();
+}
+
+export const authRoutes = new Hono<{ Bindings: WorkerEnv; Variables: HonoVariables }>();
+
+/**
+ * POST /api/auth/magic-link
+ * Generates a single-use 15-min passwordless login token and emails it via Resend API.
+ */
+authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), async (c) => {
+  const body = await c.req.json<{ email?: string }>().catch(() => ({ email: undefined }));
+  const email = body.email?.trim().toLowerCase();
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return c.json({ error: 'invalid_email', message: 'Please provide a valid email address.' }, 400);
+  }
+
+  const user = await c.env.DB.prepare('SELECT id, tenant_id, email, role FROM users WHERE email = ?')
+    .bind(email)
+    .first<UserRow>();
+
+  // Always return generic 200 to prevent account enumeration
+  if (!user) {
+    return c.json({
+      ok: true,
+      message: 'If this dealer email is registered, a magic sign-in link has been sent.',
+    });
+  }
+
+  const rawToken = randomToken(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const linkId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + MAGIC_LINK_TTL_MINUTES * 60 * 1000).toISOString();
+
+  await c.env.DB.prepare(
+    'INSERT INTO magic_links (id, email, token_hash, expires_at) VALUES (?, ?, ?, ?)',
+  )
+    .bind(linkId, email, tokenHash, expiresAt)
+    .run();
+
+  const baseUrl = (c.env.APP_BASE_URL || new URL(c.req.url).origin).replace(/\/$/, '');
+  const verifyUrl = `${baseUrl}/api/auth/verify?token=${encodeURIComponent(rawToken)}`;
+
+  if (!c.env.RESEND_API_KEY) {
+    console.log(
+      JSON.stringify({
+        level: 'warn',
+        event: 'magic_link_resend_not_configured',
+        email,
+      }),
+    );
+    return c.json(
+      {
+        error: 'email_not_configured',
+        message: 'RESEND_API_KEY is not configured yet. Follow OPERATIONS.md to enable magic links.',
+      },
+      503,
+    );
+  }
+
+  const fromAddress = c.env.RESEND_FROM_EMAIL || 'Showroom 360° <onboarding@resend.dev>';
+  const resendResp = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${c.env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: fromAddress,
+      to: [email],
+      subject: 'Your Dealer Studio Sign-In Link (Valid 15 min)',
+      html: `
+        <div style="font-family:sans-serif;background:#000;color:#fff;padding:32px;border-radius:12px;max-width:480px;margin:0 auto;">
+          <h2 style="color:#c8a24f;margin-top:0;">Dealer Studio Sign-In</h2>
+          <p style="color:#d4d4d8;line-height:1.6;">Click the button below to access your 360° Car Showroom studio. This link expires in ${MAGIC_LINK_TTL_MINUTES} minutes and can only be used once.</p>
+          <p style="margin:24px 0;">
+            <a href="${verifyUrl}" style="display:inline-block;background:#c8a24f;color:#000;font-weight:700;padding:12px 24px;border-radius:999px;text-decoration:none;">Sign In to Dealer Studio</a>
+          </p>
+          <p style="color:#71717a;font-size:12px;">If you did not request this email, you can safely ignore it.</p>
+        </div>
+      `,
+    }),
+  });
+
+  if (!resendResp.ok) {
+    const errText = await resendResp.text().catch(() => 'unknown');
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'resend_send_failed',
+        status: resendResp.status,
+        detail: errText.slice(0, 200),
+      }),
+    );
+    return c.json({ error: 'email_send_failed', message: 'Could not send magic link email.' }, 502);
+  }
+
+  return c.json({
+    ok: true,
+    message: 'If this dealer email is registered, a magic sign-in link has been sent.',
+  });
+});
+
+/**
+ * GET /api/auth/verify?token=...
+ * Consumes single-use magic link, sets HttpOnly JWT cookie, and redirects to Dealer Studio.
+ */
+authRoutes.get('/verify', async (c) => {
+  const token = c.req.query('token');
+  if (!token) {
+    return c.json({ error: 'missing_token' }, 400);
+  }
+
+  const tokenHash = await sha256Hex(token);
+  const link = await c.env.DB.prepare(
+    'SELECT id, email, expires_at, used_at FROM magic_links WHERE token_hash = ?',
+  )
+    .bind(tokenHash)
+    .first<{ id: string; email: string; expires_at: string; used_at: string | null }>();
+
+  if (!link || link.used_at || new Date(link.expires_at).getTime() < Date.now()) {
+    return c.html(
+      '<html><body style="background:#000;color:#fff;font-family:sans-serif;padding:40px;text-align:center;"><h2>Sign-in link expired or already used</h2><p><a href="/?staff=1" style="color:#c8a24f;">Request a new magic link</a></p></body></html>',
+      400,
+    );
+  }
+
+  await c.env.DB.prepare("UPDATE magic_links SET used_at = datetime('now') WHERE id = ?")
+    .bind(link.id)
+    .run();
+
+  const user = await c.env.DB.prepare('SELECT id, tenant_id, email, role FROM users WHERE email = ?')
+    .bind(link.email)
+    .first<UserRow>();
+
+  if (!user) {
+    return c.json({ error: 'user_not_found' }, 404);
+  }
+
+  const jwt = await signJwt(
+    {
+      sub: user.id,
+      email: user.email,
+      tenantId: user.tenant_id,
+      role: user.role,
+    },
+    getJwtSecret(c.env),
+  );
+
+  const isSecure = new URL(c.req.url).protocol === 'https:';
+  setCookie(c, SESSION_COOKIE, jwt, {
+    httpOnly: true,
+    secure: isSecure,
+    sameSite: 'Lax',
+    path: '/',
+    maxAge: 60 * 60 * 24 * 7,
+  });
+
+  return c.redirect('/?staff=1', 302);
+});
+
+/**
+ * GET /api/auth/me
+ */
+authRoutes.get('/me', requireAuth, async (c) => {
+  const session = c.get('session')!;
+  const tenant = await c.env.DB.prepare('SELECT * FROM tenants WHERE id = ?')
+    .bind(session.tenantId)
+    .first<TenantRow>();
+
+  if (!tenant) {
+    return c.json({ error: 'tenant_not_found' }, 404);
+  }
+
+  const slotRow = await c.env.DB.prepare(
+    "SELECT COUNT(*) as activeCount FROM cars WHERE tenant_id = ? AND status = 'active'",
+  )
+    .bind(tenant.id)
+    .first<{ activeCount: number }>();
+
+  return c.json({
+    user: {
+      id: session.sub,
+      email: session.email,
+      role: session.role,
+    },
+    tenant: {
+      id: tenant.id,
+      slug: tenant.slug,
+      name: tenant.name,
+      logoUrl: tenant.logo_url,
+      accentColor: tenant.accent_color,
+      ctaLabel: tenant.cta_label,
+      ctaUrl: tenant.cta_url,
+      allowedDomains: JSON.parse(tenant.allowed_domains || '[]') as string[],
+      subscriptionStatus: tenant.subscription_status,
+      maxCarSlots: tenant.max_car_slots,
+      activeSlots: slotRow?.activeCount ?? 0,
+    },
+  });
+});
+
+/**
+ * POST /api/auth/logout
+ */
+authRoutes.post('/logout', (c) => {
+  deleteCookie(c, SESSION_COOKIE, { path: '/' });
+  return c.json({ ok: true });
+});

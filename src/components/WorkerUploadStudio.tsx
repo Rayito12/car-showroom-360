@@ -13,9 +13,11 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { CarConfig, ExteriorHotspot } from '../types/car';
+import type { CarConfig, ExteriorHotspot, TenantBranding } from '../types/car';
 import { useI18n } from '../i18n/I18nContext';
 import { normalizeCloudImageUrl } from '../utils/cloudImport';
+import { processImageForShowroom, uploadBlobToR2 } from '../utils/imageProcessor';
+import { DealerSaaSPanel } from './DealerSaaSPanel';
 
 type ChecklistCategoryId = 'exterior' | 'interior' | 'engine' | 'trunk' | 'wheel' | 'condition';
 
@@ -23,6 +25,8 @@ interface UploadedAsset {
   source: 'device' | 'cloud';
   label: string;
   urls: string[];
+  mobileUrls?: string[];
+  previewUrl?: string;
   files?: File[];
 }
 
@@ -73,26 +77,82 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const [cloudErrors, setCloudErrors] = useState<Partial<Record<ChecklistCategoryId, string>>>({});
   const [showPickerHint, setShowPickerHint] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [processingCat, setProcessingCat] = useState<ChecklistCategoryId | null>(null);
+  const [cloudTenant, setCloudTenant] = useState<TenantBranding | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   const requiredCats = CHECKLIST_ORDER.filter((c) => c.required);
   const completedRequired = requiredCats.filter((c) => Boolean(assets[c.id])).length;
   const missingCount = requiredCats.length - completedRequired;
   const progressPct = Math.round((completedRequired / requiredCats.length) * 100);
 
-  const handleDeviceUpload = (catId: ChecklistCategoryId, fileList: FileList | null) => {
+  const handleDeviceUpload = async (catId: ChecklistCategoryId, fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const sortedFiles = Array.from(fileList).sort((a, b) => a.name.localeCompare(b.name));
-    const urls = sortedFiles.map((f) => URL.createObjectURL(f));
-    const label =
-      sortedFiles.length === 1
-        ? `${sortedFiles[0].name} (${Math.max(1, Math.round(sortedFiles[0].size / 1024))} KB)`
-        : `${sortedFiles.length} frames (${sortedFiles[0].name} … ${sortedFiles[sortedFiles.length - 1].name})`;
-
-    setAssets((prev) => ({
-      ...prev,
-      [catId]: { source: 'device', label, urls, files: sortedFiles },
-    }));
+    setProcessingCat(catId);
     setCloudErrors((prev) => ({ ...prev, [catId]: undefined }));
+
+    try {
+      const sortedFiles = Array.from(fileList).sort((a, b) => a.name.localeCompare(b.name));
+      const role = catId === 'exterior' ? 'exterior' : catId === 'interior' ? 'interior' : 'detail';
+      const draftCarId = `${make}-${model}`.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+      const desktopUrls: string[] = [];
+      const mobileUrls: string[] = [];
+      let previewUrl: string | undefined;
+      let totalOptimizedKb = 0;
+
+      for (let i = 0; i < sortedFiles.length; i++) {
+        const file = sortedFiles[i];
+        const processed = await processImageForShowroom(file, role, catId === 'exterior' && i === 0);
+        totalOptimizedKb += Math.round(processed.desktopBytes / 1024);
+
+        // If signed into D1/R2 dealer session, upload optimized WebP directly to R2
+        let finalDesktop = processed.desktopUrl;
+        let finalMobile = processed.mobileUrl;
+        let finalPreview = processed.previewUrl;
+
+        if (cloudTenant) {
+          const r2Desktop = await uploadBlobToR2(processed.desktopBlob, draftCarId, `${catId}-${i + 1}-desktop.webp`);
+          if (r2Desktop) finalDesktop = r2Desktop;
+          if (processed.mobileBlob) {
+            const r2Mobile = await uploadBlobToR2(processed.mobileBlob, draftCarId, `${catId}-${i + 1}-mobile.webp`);
+            if (r2Mobile) finalMobile = r2Mobile;
+          }
+          if (processed.previewBlob) {
+            const r2Preview = await uploadBlobToR2(processed.previewBlob, draftCarId, `${catId}-preview.webp`);
+            if (r2Preview) finalPreview = r2Preview;
+          }
+        }
+
+        desktopUrls.push(finalDesktop);
+        if (finalMobile) mobileUrls.push(finalMobile);
+        if (finalPreview) previewUrl = finalPreview;
+      }
+
+      const label =
+        sortedFiles.length === 1
+          ? `${sortedFiles[0].name} → WebP (${Math.max(1, totalOptimizedKb)} KB)`
+          : `${sortedFiles.length} WebP frames (${Math.max(1, totalOptimizedKb)} KB total)`;
+
+      setAssets((prev) => ({
+        ...prev,
+        [catId]: {
+          source: 'device',
+          label,
+          urls: desktopUrls,
+          mobileUrls: mobileUrls.length > 0 ? mobileUrls : undefined,
+          previewUrl,
+          files: sortedFiles,
+        },
+      }));
+    } catch (err) {
+      setCloudErrors((prev) => ({
+        ...prev,
+        [catId]: err instanceof Error ? err.message : 'Image optimization failed.',
+      }));
+    } finally {
+      setProcessingCat(null);
+    }
   };
 
   const handleCloudAttach = (catId: ChecklistCategoryId) => {
@@ -240,6 +300,8 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
         initialFrame: 1,
         padLength: 3,
         frameUrls: exteriorUrls,
+        mobileFrameUrls: assets.exterior?.mobileUrls,
+        previewFrameUrl: assets.exterior?.previewUrl,
       },
       hotspots,
       interior: {
@@ -259,12 +321,30 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
           },
         ],
       },
-      isLocalUpload: true,
+      isLocalUpload: !cloudTenant,
     };
   };
 
-  const handlePublishLive = () => {
+  const handlePublishLive = async () => {
+    setPublishError(null);
     const newCar = buildCarConfig();
+    if (cloudTenant) {
+      try {
+        const res = await fetch('/api/dealer/cars', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(newCar),
+        });
+        if (!res.ok) {
+          const err = (await res.json()) as { message?: string };
+          setPublishError(err.message || 'Unable to publish vehicle (check active slot limit).');
+          return;
+        }
+      } catch {
+        // Fallback to local live preview
+      }
+    }
     onAddCar(newCar);
   };
 
@@ -328,12 +408,12 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   return (
     <div className="mx-auto w-full max-w-6xl px-4 pb-12 pt-5 sm:px-6 lg:px-8 space-y-6">
       {/* Staff Studio Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-amber-400/25 bg-zinc-950/90 p-5 backdrop-blur">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#c8a24f]/30 bg-zinc-950/90 p-5 backdrop-blur">
         <div className="space-y-1">
           <button
             type="button"
             onClick={onExit}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-amber-300 cursor-pointer mb-1"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-[#c8a24f] cursor-pointer mb-1"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             {t.staff.backToShowroom}
@@ -378,8 +458,8 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <button
               type="button"
               onClick={handlePublishLive}
-              disabled={!assets.exterior}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-zinc-950 shadow hover:bg-amber-300 disabled:opacity-40 cursor-pointer"
+              disabled={!assets.exterior || Boolean(processingCat)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#c8a24f] px-4 py-2 text-xs font-bold text-black shadow hover:bg-[#d4af37] disabled:opacity-40 cursor-pointer"
             >
               <PlusCircle className="h-4 w-4" />
               {t.staff.publishLive}
@@ -387,6 +467,75 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Cloud Dealer Auth, Slot Meter, Active/Sold/Archived Inventory & White-Label Embeds */}
+      <DealerSaaSPanel onAuthChange={setCloudTenant} />
+
+      {processingCat && (
+        <div className="rounded-2xl border border-[#c8a24f]/40 bg-[#c8a24f]/10 px-4 py-3 text-xs text-[#f0d890]">
+          Optimizing {processingCat} images to EXIF-free responsive WebP in your browser...
+        </div>
+      )}
+
+      {publishError && (
+        <div className="rounded-2xl border border-rose-500/40 bg-rose-950/50 px-4 py-3 text-xs text-rose-200">
+          {publishError}
+        </div>
+      )}
+
+      {assets.exterior && assets.exterior.urls.length > 1 && (
+        <div className="rounded-3xl border border-white/10 bg-zinc-950/80 p-4 space-y-2.5">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#e5c97b]">
+            Exterior 360° Frame Order ({assets.exterior.urls.length} frames — click ← / → to reorder)
+          </p>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {assets.exterior.urls.map((url, idx) => (
+              <div key={`${url}-${idx}`} className="shrink-0 w-28 rounded-xl border border-white/10 bg-black p-1.5 space-y-1">
+                <img src={url} alt={`Frame ${idx + 1}`} className="aspect-video w-full rounded object-cover" />
+                <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => {
+                      setAssets((prev) => {
+                        const cur = prev.exterior;
+                        if (!cur || idx === 0) return prev;
+                        const urls = [...cur.urls];
+                        [urls[idx - 1], urls[idx]] = [urls[idx], urls[idx - 1]];
+                        const mobileUrls = cur.mobileUrls ? [...cur.mobileUrls] : undefined;
+                        if (mobileUrls) [mobileUrls[idx - 1], mobileUrls[idx]] = [mobileUrls[idx], mobileUrls[idx - 1]];
+                        return { ...prev, exterior: { ...cur, urls, mobileUrls } };
+                      });
+                    }}
+                    className="px-1 hover:text-white disabled:opacity-30 cursor-pointer"
+                  >
+                    ←
+                  </button>
+                  <span className="font-mono">#{idx + 1}</span>
+                  <button
+                    type="button"
+                    disabled={idx === assets.exterior!.urls.length - 1}
+                    onClick={() => {
+                      setAssets((prev) => {
+                        const cur = prev.exterior;
+                        if (!cur || idx >= cur.urls.length - 1) return prev;
+                        const urls = [...cur.urls];
+                        [urls[idx + 1], urls[idx]] = [urls[idx], urls[idx + 1]];
+                        const mobileUrls = cur.mobileUrls ? [...cur.mobileUrls] : undefined;
+                        if (mobileUrls) [mobileUrls[idx + 1], mobileUrls[idx]] = [mobileUrls[idx], mobileUrls[idx + 1]];
+                        return { ...prev, exterior: { ...cur, urls, mobileUrls } };
+                      });
+                    }}
+                    className="px-1 hover:text-white disabled:opacity-30 cursor-pointer"
+                  >
+                    →
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Vehicle Specifications Form (including Car Color) */}
       <div className="rounded-3xl border border-white/10 bg-zinc-950/75 p-5 space-y-4">

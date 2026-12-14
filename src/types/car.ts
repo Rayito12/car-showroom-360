@@ -52,12 +52,18 @@ export interface InteriorHotspot {
 
 export interface CarExteriorConfig {
   frameCount: number;
-  /** URL template containing {index}, e.g. "/cars/apex-gtr-coupe/exterior/frame_{index}.jpg" */
+  /** URL template containing {index}, e.g. "/cars/audi-r8-v10-performance/exterior/frame_{index}.jpg" */
   framePattern: string;
+  /** Optional mobile breakpoint URL template */
+  mobileFramePattern?: string;
   initialFrame?: number;
   padLength?: number;
-  /** Optional explicit array of frame URLs (used for browser-uploaded vehicles) */
+  /** Optional explicit array of desktop frame URLs (used for uploaded vehicles) */
   frameUrls?: string[];
+  /** Optional explicit array of mobile WebP frame URLs */
+  mobileFrameUrls?: string[];
+  /** Ultra-lightweight hero preview URL for instant zero-blank-screen first paint */
+  previewFrameUrl?: string;
 }
 
 export interface CarInteriorConfig {
@@ -67,8 +73,29 @@ export interface CarInteriorConfig {
   hotspots: InteriorHotspot[];
 }
 
+export interface GalleryPhoto {
+  url: string;
+  caption?: LocalizedText;
+}
+
+export interface TenantBranding {
+  slug: string;
+  name: string;
+  logoUrl?: string | null;
+  accentColor: string;
+  ctaLabel: string;
+  ctaUrl?: string | null;
+  allowedDomains?: string[];
+  subscriptionStatus?: 'active' | 'trialing' | 'past_due' | 'canceled' | 'paused';
+  isActive?: boolean;
+  maxCarSlots?: number;
+  activeSlots?: number;
+}
+
 export interface CarConfig {
   id: string;
+  dbId?: string;
+  status?: 'active' | 'sold' | 'archived' | 'deleted';
   make: string;
   model: string;
   year: number;
@@ -89,16 +116,25 @@ export interface CarConfig {
   exterior: CarExteriorConfig;
   hotspots: ExteriorHotspot[];
   interior: CarInteriorConfig;
+  gallery?: GalleryPhoto[];
   /** True when added at runtime via Worker Upload Studio */
   isLocalUpload?: boolean;
 }
 
-export function getFrameUrl(exterior: CarExteriorConfig, frameIndex1Based: number): string {
+export function getFrameUrl(
+  exterior: CarExteriorConfig,
+  frameIndex1Based: number,
+  preferMobile = false,
+): string {
   const safeIdx = Math.max(1, Math.min(exterior.frameCount, frameIndex1Based));
+  if (preferMobile && exterior.mobileFrameUrls && exterior.mobileFrameUrls.length > 0) {
+    return exterior.mobileFrameUrls[safeIdx - 1] ?? exterior.mobileFrameUrls[0];
+  }
   if (exterior.frameUrls && exterior.frameUrls.length > 0) {
     return exterior.frameUrls[safeIdx - 1] ?? exterior.frameUrls[0];
   }
   const pad = exterior.padLength ?? 3;
   const padded = String(safeIdx).padStart(pad, '0');
-  return exterior.framePattern.replace('{index}', padded);
+  const pattern = preferMobile && exterior.mobileFramePattern ? exterior.mobileFramePattern : exterior.framePattern;
+  return pattern.replace('{index}', padded);
 }

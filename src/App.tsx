@@ -1,14 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, CarFront, Compass, Fuel, Gauge, Globe, Lock, Zap } from 'lucide-react';
+import { ArrowLeft, CarFront, Compass, Fuel, Gauge, Globe, Images, Lock, Zap } from 'lucide-react';
 import type { CarConfig, ExteriorHotspot } from './types/car';
 import { I18nProvider, formatCurrencyEur, formatNumber, useI18n } from './i18n/I18nContext';
 import { GarageSelector } from './components/GarageSelector';
 import { ExteriorSpinViewer } from './components/ExteriorSpinViewer';
 import { InteriorPanoramaViewer } from './components/InteriorPanoramaViewer';
+import { PhotoGalleryView } from './components/PhotoGalleryView';
+import { EmbedShowroom } from './components/EmbedShowroom';
 import { DetailInspectionModal } from './components/DetailInspectionModal';
 import { WorkerUploadStudio } from './components/WorkerUploadStudio';
 
 type AppScreen = 'garage' | 'showroom' | 'staff';
+
+function parseEmbedPath(): { tenantSlug: string; carId: string } | null {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.pathname.match(/^\/embed\/([^/]+)\/([^/]+)/);
+  if (!match) return null;
+  return {
+    tenantSlug: decodeURIComponent(match[1]),
+    carId: decodeURIComponent(match[2]),
+  };
+}
 
 const ShowroomShell: React.FC = () => {
   const { t, locale, setLocale, localize } = useI18n();
@@ -26,7 +38,7 @@ const ShowroomShell: React.FC = () => {
   });
 
   const [selectedCarId, setSelectedCarId] = useState<string>('');
-  const [showroomMode, setShowroomMode] = useState<'exterior' | 'interior'>('exterior');
+  const [showroomMode, setShowroomMode] = useState<'exterior' | 'interior' | 'gallery'>('exterior');
   const [currentFrame, setCurrentFrame] = useState(1);
   const [activeHotspot, setActiveHotspot] = useState<ExteriorHotspot | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -296,11 +308,26 @@ const ShowroomShell: React.FC = () => {
                     <Compass className="h-3.5 w-3.5" />
                     {t.showroom.interior360}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveHotspot(null);
+                      setShowroomMode('gallery');
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
+                      showroomMode === 'gallery'
+                        ? 'bg-[#c8a24f] text-black'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <Images className="h-3.5 w-3.5" />
+                    {t.showroom.gallery}
+                  </button>
                 </div>
               </div>
             </div>
 
-            {showroomMode === 'exterior' ? (
+            {showroomMode === 'exterior' && (
               <ExteriorSpinViewer
                 car={activeCar}
                 frame={currentFrame}
@@ -312,12 +339,14 @@ const ShowroomShell: React.FC = () => {
                 onSelectHotspot={setActiveHotspot}
                 isModalOpen={Boolean(activeHotspot)}
               />
-            ) : (
+            )}
+            {showroomMode === 'interior' && (
               <InteriorPanoramaViewer
                 car={activeCar}
                 onBackToExterior={() => setShowroomMode('exterior')}
               />
             )}
+            {showroomMode === 'gallery' && <PhotoGalleryView car={activeCar} />}
           </div>
         )}
 
@@ -376,10 +405,17 @@ const ShowroomShell: React.FC = () => {
   );
 };
 
-export const App: React.FC = () => (
-  <I18nProvider>
-    <ShowroomShell />
-  </I18nProvider>
-);
+export const App: React.FC = () => {
+  const embedParams = parseEmbedPath();
+  return (
+    <I18nProvider>
+      {embedParams ? (
+        <EmbedShowroom tenantSlug={embedParams.tenantSlug} carId={embedParams.carId} />
+      ) : (
+        <ShowroomShell />
+      )}
+    </I18nProvider>
+  );
+};
 
 export default App;

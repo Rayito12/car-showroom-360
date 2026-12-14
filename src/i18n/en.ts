@@ -29,6 +29,7 @@ export const en = {
     backToGarage: 'Back to Garage',
     exterior360: 'Exterior 360°',
     interior360: 'Interior 360°',
+    gallery: 'Gallery',
     backToExterior: 'Back to Exterior',
     autoRotate: 'Auto-Rotate',
     stopRotate: 'Pause Spin',

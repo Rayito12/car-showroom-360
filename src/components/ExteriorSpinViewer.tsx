@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   Crosshair,
   Eye,
   EyeOff,
+  Maximize,
   Maximize2,
   Pause,
   Play,
@@ -45,6 +48,16 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [pickedSnippet, setPickedSnippet] = useState<string | null>(null);
+  const [preferMobile, setPreferMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+  );
+  const [heroLoaded, setHeroLoaded] = useState(false);
+
+  useEffect(() => {
+    const onResize = () => setPreferMobile(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const isEditMode = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -73,6 +86,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     setZoom(1);
     setPan({ x: 0, y: 0 });
     velocityRef.current = 0;
+    setHeroLoaded(false);
   }, [car.id]);
 
   // Progressive preloading: frame 1 -> every 4th frame -> remaining frames
@@ -95,7 +109,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     const worker = () => {
       if (cancelled || cursor >= order.length) return;
       const current = cursor++;
-      const url = getFrameUrl(car.exterior, order[current]);
+      const url = getFrameUrl(car.exterior, order[current], preferMobile);
       const img = new Image();
       img.onload = img.onerror = () => {
         if (cancelled) return;
@@ -111,7 +125,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [car.id, car.exterior, frameCount]);
+  }, [car.id, car.exterior, frameCount, preferMobile]);
 
   const wrapFrame = useCallback(
     (val: number) => {
@@ -247,8 +261,19 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     applyZoom(zoom + delta);
   };
 
-  const currentUrl = getFrameUrl(car.exterior, frame);
+  const currentUrl = getFrameUrl(car.exterior, frame, preferMobile);
   const allLoaded = loadedCount >= frameCount;
+  const loadPct = Math.min(100, Math.round((loadedCount / Math.max(1, frameCount)) * 100));
+
+  const toggleFullscreen = () => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      el.requestFullscreen?.().catch(() => {});
+    }
+  };
 
   return (
     <div className="relative flex flex-col gap-3">
@@ -260,10 +285,20 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onWheel={handleWheel}
-        className={`relative aspect-video w-full max-h-[70vh] overflow-hidden rounded-3xl border border-white/10 bg-[#080a0f] shadow-2xl touch-none select-none ${
+        className={`relative aspect-video w-full max-h-[70vh] overflow-hidden rounded-3xl border border-white/10 bg-[#050507] shadow-2xl touch-none select-none ${
           zoom > 1 ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
         }`}
       >
+        {/* Progressive Zero-Blank-Screen Hero Preview Placeholder */}
+        {car.exterior.previewFrameUrl && !heroLoaded && (
+          <img
+            src={car.exterior.previewFrameUrl}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full object-contain blur-sm scale-[1.01] opacity-85"
+          />
+        )}
+
         {/* Zoomable & Pannable Vehicle Frame + Synced Hotspots */}
         <div
           className="relative h-full w-full will-change-transform"
@@ -278,6 +313,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
             src={currentUrl}
             alt={`${car.year} ${car.make} ${car.model} — 360° Frame ${frame}`}
             draggable={false}
+            onLoad={() => setHeroLoaded(true)}
             className="h-full w-full object-contain pointer-events-none"
           />
 
@@ -312,7 +348,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
                       <span
                         className={`hotspot-pulse absolute inline-flex h-full w-full rounded-full ${
                           isInterior
-                            ? 'bg-amber-400'
+                            ? 'bg-[#c8a24f]'
                             : isCondition
                               ? 'bg-rose-400'
                               : 'bg-sky-400'
@@ -321,7 +357,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
                       <span
                         className={`relative flex h-4 w-4 items-center justify-center rounded-full border-2 border-white shadow-lg transition-transform group-hover:scale-125 ${
                           isInterior
-                            ? 'bg-amber-500'
+                            ? 'bg-[#c8a24f]'
                             : isCondition
                               ? 'bg-rose-500'
                               : 'bg-sky-500'
@@ -332,7 +368,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
                       </span>
                     </span>
 
-                    <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/85 px-2.5 py-1 text-xs font-medium text-white shadow-lg backdrop-blur transition group-hover:border-amber-400/60 group-hover:bg-zinc-900 whitespace-nowrap">
+                    <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/85 px-2.5 py-1 text-xs font-medium text-white shadow-lg backdrop-blur transition group-hover:border-[#c8a24f]/70 group-hover:bg-zinc-900 whitespace-nowrap">
                       {localize(hotspot.title)}
                     </span>
                   </button>
@@ -342,13 +378,23 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
           )}
         </div>
 
+        {/* Subtle Progressive Loading Bar at Bottom Edge */}
+        {!allLoaded && frameCount > 1 && (
+          <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-1 bg-white/10">
+            <div
+              className="h-full bg-[#c8a24f] transition-all duration-300"
+              style={{ width: `${loadPct}%` }}
+            />
+          </div>
+        )}
+
         {/* Top-Left HUD: Frame Counter & Progressive Preload Status */}
         <div className="pointer-events-none absolute top-3.5 left-3.5 flex flex-wrap items-center gap-2">
           <span className="rounded-full border border-white/10 bg-zinc-950/80 px-3 py-1 font-mono text-xs text-zinc-200 backdrop-blur">
             {t.showroom.frameReadout(frame, frameCount)}
           </span>
           {!allLoaded && frameCount > 1 && (
-            <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 text-xs text-amber-200 backdrop-blur">
+            <span className="rounded-full border border-[#c8a24f]/40 bg-[#c8a24f]/15 px-3 py-1 text-xs text-[#f0d890] backdrop-blur">
               {t.showroom.loadingFrames(loadedCount, frameCount)}
             </span>
           )}
@@ -364,7 +410,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
           <button
             type="button"
             onClick={onEnterInterior}
-            className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-zinc-950 shadow-lg transition duration-300 gt-ease hover:bg-zinc-200 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-full border border-[#c8a24f]/60 bg-[#c8a24f] px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-black shadow-lg transition duration-300 gt-ease hover:bg-[#d4af37] cursor-pointer"
           >
             <Maximize2 className="h-3.5 w-3.5" />
             {t.showroom.interior360}
@@ -398,21 +444,45 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-full border border-white/[0.08] bg-zinc-950/80 px-4 py-2 backdrop-blur-xl">
         <div className="flex flex-wrap items-center gap-1.5">
           {frameCount > 1 && (
-            <button
-              type="button"
-              onClick={() => {
-                if (zoom > 1) applyZoom(1);
-                setAutoRotate((v) => !v);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium tracking-wider uppercase transition duration-300 gt-ease cursor-pointer ${
-                autoRotate
-                  ? 'bg-white text-zinc-950'
-                  : 'border border-white/10 bg-zinc-900/80 text-zinc-300 hover:border-white/30 hover:text-white'
-              }`}
-            >
-              {autoRotate ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-              {autoRotate ? t.showroom.stopRotate : t.showroom.autoRotate}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoRotate(false);
+                  onFrameChange(wrapFrame(frame - 1));
+                }}
+                aria-label="Rotate left"
+                className="inline-flex items-center justify-center rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-300 hover:border-[#c8a24f]/60 hover:text-white cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (zoom > 1) applyZoom(1);
+                  setAutoRotate((v) => !v);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold tracking-wider uppercase transition duration-300 gt-ease cursor-pointer ${
+                  autoRotate
+                    ? 'bg-[#c8a24f] text-black'
+                    : 'border border-white/10 bg-zinc-900/80 text-zinc-300 hover:border-[#c8a24f]/50 hover:text-white'
+                }`}
+              >
+                {autoRotate ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                {autoRotate ? t.showroom.stopRotate : t.showroom.autoRotate}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoRotate(false);
+                  onFrameChange(wrapFrame(frame + 1));
+                }}
+                aria-label="Rotate right"
+                className="inline-flex items-center justify-center rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-300 hover:border-[#c8a24f]/60 hover:text-white cursor-pointer"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </>
           )}
 
           <button
@@ -420,7 +490,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
             onClick={() => setShowHotspots((v) => !v)}
             className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium tracking-wider uppercase transition duration-300 gt-ease cursor-pointer ${
               showHotspots
-                ? 'border border-white/30 bg-white/10 text-white'
+                ? 'border border-[#c8a24f]/45 bg-[#c8a24f]/15 text-[#f0d890]'
                 : 'border border-white/10 bg-zinc-900/80 text-zinc-400 hover:text-zinc-200'
             }`}
           >
@@ -429,14 +499,14 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
           </button>
         </div>
 
-        {/* Zoom Inspection Controls */}
+        {/* Zoom Inspection & Fullscreen Controls */}
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => applyZoom(zoom - 0.5)}
             disabled={zoom <= MIN_ZOOM}
             title={t.showroom.zoomOut}
-            className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-200 hover:border-white/30 disabled:opacity-35 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-200 hover:border-[#c8a24f]/50 disabled:opacity-35 cursor-pointer"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
@@ -448,7 +518,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
             onClick={() => applyZoom(zoom + 0.5)}
             disabled={zoom >= MAX_ZOOM}
             title={t.showroom.zoomIn}
-            className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-200 hover:border-white/30 disabled:opacity-35 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-200 hover:border-[#c8a24f]/50 disabled:opacity-35 cursor-pointer"
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
@@ -465,6 +535,15 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
               <span className="hidden sm:inline">{t.showroom.resetView}</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            title="Fullscreen"
+            aria-label="Toggle fullscreen"
+            className="inline-flex items-center justify-center rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-200 hover:border-[#c8a24f]/60 hover:text-[#c8a24f] cursor-pointer"
+          >
+            <Maximize className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
     </div>

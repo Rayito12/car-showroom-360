@@ -1,10 +1,40 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "car-showroom-360",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-12-14",
+  "compatibility_flags": ["nodejs_compat"],
   "keep_vars": true,
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "car-showroom-360-db",
+      "database_id": "2b266d48-dae6-4647-bfd9-7a6c7ca38957",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Enable R2 once in Cloudflare Dashboard (free 10 GB/mo tier), run:
+  //   npx wrangler r2 bucket create car-showroom-360-media
+  // then uncomment the block below and redeploy:
+  // "r2_buckets": [
+  //   {
+  //     "binding": "MEDIA_BUCKET",
+  //     "bucket_name": "car-showroom-360-media"
+  //   }
+  // ],
+  "triggers": {
+    "crons": ["0 3 * * 0"]
   }
 }

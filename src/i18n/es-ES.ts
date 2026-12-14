@@ -29,6 +29,7 @@ export const esES = {
     backToGarage: 'Volver al Garaje',
     exterior360: 'Exterior 360°',
     interior360: 'Interior 360°',
+    gallery: 'Galería',
     backToExterior: 'Volver al Exterior',
     autoRotate: 'Giro automático',
     stopRotate: 'Pausar giro',

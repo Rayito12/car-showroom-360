@@ -5,15 +5,20 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc --noEmit && vite build",
+    "dev:worker": "wrangler dev",
+    "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "cf:types": "wrangler types",
+    "db:migrate:local": "wrangler d1 migrations apply car-showroom-360-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply car-showroom-360-db --remote"
   },
   "dependencies": {
     "@photo-sphere-viewer/core": "^5.13.4",
     "@photo-sphere-viewer/gyroscope-plugin": "^5.13.4",
     "@photo-sphere-viewer/markers-plugin": "^5.13.4",
+    "hono": "^5.0.3",
     "jszip": "^3.10.1",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
@@ -21,6 +26,7 @@
     "three": "^0.175.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
     "@tailwindcss/vite": "^4.1.4",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
@@ -28,6 +34,7 @@
     "tailwindcss": "^4.1.4",
     "typescript": "^5.8.3",
     "vite": "^6.3.2",
-    "vitest": "^3.1.2"
+    "vitest": "^3.1.2",
+    "wrangler": "^4.173.1"
   }
 }
