@@ -1,16 +1,16 @@
 export const esES = {
   brand: {
-    name: 'APEX 360°',
-    tagline: 'Exposición Interactiva de Vehículos',
+    name: 'Madrid Ocasión VO',
+    tagline: 'Compra y vende tu coche online · Showroom 360°',
   },
   garage: {
     title: 'Elige un vehículo',
     subtitleWheel: 'Desliza, pulsa los coches laterales o usa las flechas ← / → para girar la ruleta.',
-    subtitleGrid: 'Selecciona un coche para resaltarlo y encender sus faros.',
+    subtitleGrid: 'Selecciona un coche para resaltarlo y ver su ficha técnica.',
     wheelMode: 'Modo Ruleta',
     gridMode: 'Modo Cuadrícula',
     inspect360: 'Inspeccionar en 360°',
-    selectedLightsOn: 'Luces encendidas · Seleccionado',
+    selectedLightsOn: 'Seleccionado',
     clickToSelect: 'Seleccionar coche',
     vehiclesCount: (n: number) => `${n} vehículos en exposición`,
     colorLabel: 'Color',

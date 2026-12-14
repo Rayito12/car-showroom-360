@@ -1,16 +1,16 @@
 export const en = {
   brand: {
-    name: 'APEX 360°',
-    tagline: 'Interactive Automotive Showroom',
+    name: 'Madrid Ocasión VO',
+    tagline: 'Buy & Sell Online · 360° Showroom',
   },
   garage: {
     title: 'Select a Vehicle',
     subtitleWheel: 'Swipe, click side vehicles, or use ← / → arrows to spin the turntable.',
-    subtitleGrid: 'Select a vehicle to highlight it and switch its headlights ON.',
+    subtitleGrid: 'Select a vehicle to highlight it and inspect its details.',
     wheelMode: 'Wheel Mode',
     gridMode: 'Grid Mode',
     inspect360: 'Inspect in 360°',
-    selectedLightsOn: 'Lights On · Selected',
+    selectedLightsOn: 'Selected',
     clickToSelect: 'Select vehicle',
     vehiclesCount: (n: number) => `${n} vehicles in showroom`,
     colorLabel: 'Color',

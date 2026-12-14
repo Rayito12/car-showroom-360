@@ -122,9 +122,9 @@ const ShowroomShell: React.FC = () => {
 
   return (
     <div className="studio-backdrop flex min-h-screen flex-col text-zinc-100">
-      {/* Minimalist GT7 Customer Header (No Showroom tab, No loud Worker Upload tab) */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#09090b]/80 backdrop-blur-2xl">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-8 lg:px-10">
+      {/* Minimalist Madrid Ocasión VO Customer Header (Brand logo + EN/ES only) */}
+      <header className="sticky top-0 z-30 border-b border-[#c8a24f]/40 bg-black/90 backdrop-blur-2xl">
+        <div className="mx-auto flex h-18 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-8 lg:px-10">
           <button
             type="button"
             onClick={() => {
@@ -133,30 +133,32 @@ const ShowroomShell: React.FC = () => {
             }}
             className="flex items-center gap-3 text-left cursor-pointer group"
           >
-            <div className="flex h-8 w-8 items-center justify-center rounded-full border border-white/25 bg-white text-zinc-950 font-semibold text-[11px] tracking-tighter">
-              360°
-            </div>
-            <div>
-              <div className="text-xs font-semibold tracking-[0.26em] text-white group-hover:text-zinc-300 transition">
-                {t.brand.name}
+            <img
+              src="/logo-madridocasion.png"
+              alt={t.brand.name}
+              className="h-10 sm:h-11 w-auto object-contain transition duration-300 group-hover:opacity-85"
+            />
+            <div className="hidden md:block border-l border-[#c8a24f]/30 pl-3">
+              <div className="text-[10px] font-medium uppercase tracking-[0.22em] text-[#c8a24f]">
+                Showroom 360°
               </div>
-              <div className="hidden sm:block text-[10px] uppercase tracking-[0.18em] text-zinc-500">
+              <div className="text-[11px] tracking-wide text-zinc-400">
                 {t.brand.tagline}
               </div>
             </div>
           </button>
 
-          {/* Monochromatic EN / ES (España) Language Switcher */}
+          {/* Madrid Ocasión VO EN / ES (España) Language Switcher */}
           <div className="flex items-center gap-2.5">
-            <Globe className="hidden sm:block h-3.5 w-3.5 text-zinc-500" />
-            <div className="inline-flex overflow-hidden rounded-full border border-white/10 bg-zinc-950/80 p-0.5">
+            <Globe className="hidden sm:block h-3.5 w-3.5 text-[#c8a24f]/70" />
+            <div className="inline-flex overflow-hidden rounded-full border border-[#c8a24f]/35 bg-black/80 p-0.5">
               <button
                 type="button"
                 onClick={() => setLocale('en')}
-                className={`rounded-full px-3 py-1 text-[11px] font-medium tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
                   locale === 'en'
-                    ? 'bg-white text-zinc-950'
-                    : 'text-zinc-400 hover:text-white'
+                    ? 'bg-[#c8a24f] text-black'
+                    : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 EN
@@ -164,10 +166,10 @@ const ShowroomShell: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setLocale('es-ES')}
-                className={`rounded-full px-3 py-1 text-[11px] font-medium tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
                   locale === 'es-ES'
-                    ? 'bg-white text-zinc-950'
-                    : 'text-zinc-400 hover:text-white'
+                    ? 'bg-[#c8a24f] text-black'
+                    : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 ES
@@ -267,13 +269,13 @@ const ShowroomShell: React.FC = () => {
                 <span className="font-mono text-lg sm:text-xl font-light text-white">
                   {formatCurrencyEur(activeCar.priceEur, locale)}
                 </span>
-                <div className="inline-flex rounded-full border border-white/10 bg-zinc-950/80 p-1">
+                <div className="inline-flex rounded-full border border-[#c8a24f]/35 bg-black/80 p-1">
                   <button
                     type="button"
                     onClick={() => setShowroomMode('exterior')}
-                    className={`rounded-full px-4 py-1.5 text-xs font-medium uppercase tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
+                    className={`rounded-full px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
                       showroomMode === 'exterior'
-                        ? 'bg-white text-zinc-950'
+                        ? 'bg-[#c8a24f] text-black'
                         : 'text-zinc-400 hover:text-white'
                     }`}
                   >
@@ -285,9 +287,9 @@ const ShowroomShell: React.FC = () => {
                       setActiveHotspot(null);
                       setShowroomMode('interior');
                     }}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium uppercase tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
                       showroomMode === 'interior'
-                        ? 'bg-white text-zinc-950'
+                        ? 'bg-[#c8a24f] text-black'
                         : 'text-zinc-400 hover:text-white'
                     }`}
                   >
@@ -327,16 +329,36 @@ const ShowroomShell: React.FC = () => {
         )}
       </main>
 
-      {/* Subtle Footer with Discreet Staff Portal Trigger */}
-      <footer className="border-t border-white/5 bg-[#07090c]/80">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8 text-xs text-zinc-600">
-          <span>© {new Date().getFullYear()} {t.brand.name}</span>
+      {/* Madrid Ocasión VO Footer with Discreet Staff Portal Trigger */}
+      <footer className="border-t border-[#d4af37]/30 bg-black">
+        <div className="mx-auto flex flex-wrap max-w-[1440px] items-center justify-between gap-3 px-4 py-4 sm:px-8 lg:px-10 text-xs text-zinc-400">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-medium text-white">© {new Date().getFullYear()} {t.brand.name}</span>
+            <span className="hidden sm:inline text-[#c8a24f]/50">·</span>
+            <span className="hidden md:inline text-zinc-500">
+              C/ Valdemorillo 33, Alcorcón, Madrid
+            </span>
+            <span className="hidden md:inline text-[#c8a24f]/50">·</span>
+            <a
+              href="tel:+34688824146"
+              className="text-zinc-400 hover:text-[#c8a24f] transition"
+            >
+              +34 688 824 146
+            </a>
+            <span className="hidden sm:inline text-[#c8a24f]/50">·</span>
+            <a
+              href="mailto:info@madridocasion.es"
+              className="hidden sm:inline text-zinc-400 hover:text-[#c8a24f] transition"
+            >
+              info@madridocasion.es
+            </a>
+          </div>
           {screen !== 'staff' && (
             <button
               type="button"
               onClick={() => setScreen('staff')}
               title="Ctrl+Shift+U"
-              className="inline-flex items-center gap-1.5 text-zinc-600 transition hover:text-zinc-300 cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-zinc-600 transition hover:text-[#c8a24f] cursor-pointer"
             >
               <Lock className="h-3 w-3" />
               <span>{t.staff.footerTrigger}</span>

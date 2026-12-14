@@ -92,14 +92,14 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
           </p>
         </div>
 
-        {/* Monochromatic Wheel ⇄ Grid Mode Switcher */}
-        <div className="inline-flex items-center rounded-full border border-white/10 bg-zinc-950/70 p-1 backdrop-blur-md">
+        {/* Madrid Ocasión VO Wheel ⇄ Grid Mode Switcher */}
+        <div className="inline-flex items-center rounded-full border border-[#c8a24f]/35 bg-black/80 p-1 backdrop-blur-md">
           <button
             type="button"
             onClick={() => setViewMode('wheel')}
-            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium tracking-wider uppercase transition duration-300 gt-ease cursor-pointer ${
+            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold tracking-wider uppercase transition duration-300 gt-ease cursor-pointer ${
               viewMode === 'wheel'
-                ? 'bg-white text-zinc-950 shadow-sm'
+                ? 'bg-[#c8a24f] text-black shadow-sm'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
@@ -109,9 +109,9 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('grid')}
-            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium tracking-wider uppercase transition duration-300 gt-ease cursor-pointer ${
+            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold tracking-wider uppercase transition duration-300 gt-ease cursor-pointer ${
               viewMode === 'grid'
-                ? 'bg-white text-zinc-950 shadow-sm'
+                ? 'bg-[#c8a24f] text-black shadow-sm'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
@@ -150,7 +150,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                   type="button"
                   onClick={() => stepSelection(-1, true)}
                   aria-label="Previous vehicle"
-                  className="z-20 flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-black/60 text-zinc-300 transition duration-300 gt-ease hover:border-white/60 hover:text-white cursor-pointer backdrop-blur"
+                  className="z-20 flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full border border-[#c8a24f]/30 bg-black/70 text-zinc-300 transition duration-300 gt-ease hover:border-[#c8a24f] hover:text-[#c8a24f] cursor-pointer backdrop-blur"
                 >
                   <ChevronLeft className="h-5 w-5" />
                 </button>
@@ -185,7 +185,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                         }}
                         className={`group relative rounded-2xl transition-all duration-700 gt-ease cursor-pointer outline-none ${
                           isCenter
-                            ? 'md:col-span-6 z-10 scale-100 border border-white/25 bg-zinc-900/50 p-2 sm:p-2.5 shadow-[0_24px_80px_rgba(0,0,0,0.85)]'
+                            ? 'md:col-span-6 z-10 scale-100 border border-[#c8a24f]/70 bg-zinc-950/80 p-2 sm:p-2.5 shadow-[0_24px_80px_rgba(0,0,0,0.9)]'
                             : 'hidden md:block md:col-span-3 scale-[0.88] opacity-40 hover:opacity-75 border border-white/[0.06] bg-zinc-950/50 p-1.5'
                         }`}
                       >
@@ -210,7 +210,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                   type="button"
                   onClick={() => stepSelection(1, true)}
                   aria-label="Next vehicle"
-                  className="z-20 flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-black/60 text-zinc-300 transition duration-300 gt-ease hover:border-white/60 hover:text-white cursor-pointer backdrop-blur"
+                  className="z-20 flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full border border-[#c8a24f]/30 bg-black/70 text-zinc-300 transition duration-300 gt-ease hover:border-[#c8a24f] hover:text-[#c8a24f] cursor-pointer backdrop-blur"
                 >
                   <ChevronRight className="h-5 w-5" />
                 </button>
@@ -231,14 +231,14 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                     }}
                     aria-label={car.model}
                     className={`h-1 rounded-full transition-all duration-500 gt-ease cursor-pointer ${
-                      idx === selectedIndex ? 'w-10 bg-white' : 'w-2 bg-zinc-700 hover:bg-zinc-500'
+                      idx === selectedIndex ? 'w-10 bg-[#c8a24f]' : 'w-2 bg-zinc-700 hover:bg-zinc-500'
                     }`}
                   />
                 ))}
               </div>
 
               {/* Unobtrusive Museum Title & Primary Action Bar */}
-              <div className="mt-7 flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-t border-white/[0.07] pt-6">
+              <div className="mt-7 flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-t border-[#c8a24f]/20 pt-6">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2.5 text-[11px] uppercase tracking-[0.22em] text-zinc-400">
                     <span>{activeCar.year}</span>
@@ -259,7 +259,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="mr-2 font-mono text-lg sm:text-xl font-light tracking-tight text-zinc-200">
+                  <span className="mr-2 font-mono text-lg sm:text-xl font-medium tracking-tight text-[#e5c97b]">
                     {formatCurrencyEur(activeCar.priceEur, locale)}
                   </span>
 
@@ -268,8 +268,8 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                     onClick={() => setSpecsOpen((v) => !v)}
                     className={`inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-xs font-medium uppercase tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
                       specsOpen
-                        ? 'border-white/50 bg-white/10 text-white'
-                        : 'border-white/15 bg-transparent text-zinc-300 hover:border-white/40 hover:text-white'
+                        ? 'border-[#c8a24f] bg-[#c8a24f]/15 text-[#f0d890]'
+                        : 'border-[#c8a24f]/40 bg-transparent text-zinc-200 hover:border-[#c8a24f] hover:text-white'
                     }`}
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -279,7 +279,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                   <button
                     type="button"
                     onClick={() => onInspectCar(activeCar.id)}
-                    className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.16em] text-zinc-950 shadow-[0_0_32px_rgba(255,255,255,0.18)] transition duration-300 gt-ease hover:bg-zinc-200 active:scale-[0.98] cursor-pointer"
+                    className="inline-flex items-center gap-2 rounded-full bg-[#c8a24f] px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.16em] text-black shadow-[0_0_28px_rgba(200,162,79,0.28)] transition duration-300 gt-ease hover:bg-[#d4af37] active:scale-[0.98] cursor-pointer"
                   >
                     <Compass className="h-3.5 w-3.5" />
                     {t.garage.inspect360}
@@ -289,7 +289,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
             </div>
           )}
 
-          {/* ===================== GT7 GRID MODE (HEADLIGHTS ON WHEN SELECTED) ===================== */}
+          {/* ===================== GRID MODE ===================== */}
           {viewMode === 'grid' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
               {cars.map((car) => {
@@ -303,8 +303,8 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                     }}
                     className={`group relative flex flex-col justify-between rounded-2xl p-4 transition-all duration-500 gt-ease cursor-pointer ${
                       isSelected
-                        ? 'border border-white/75 bg-zinc-900/80 shadow-[0_0_50px_rgba(255,255,255,0.10)] -translate-y-1'
-                        : 'border border-white/[0.08] bg-zinc-950/70 hover:border-white/25'
+                        ? 'border border-[#c8a24f] bg-zinc-950/90 shadow-[0_0_40px_rgba(200,162,79,0.14)] -translate-y-1'
+                        : 'border border-white/[0.08] bg-zinc-950/70 hover:border-[#c8a24f]/45'
                     }`}
                   >
                     <div className="space-y-3">
@@ -315,7 +315,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                         <span
                           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.14em] transition ${
                             isSelected
-                              ? 'bg-white/15 text-white border border-white/30'
+                              ? 'bg-[#c8a24f]/15 text-[#e5c97b] border border-[#c8a24f]/50'
                               : 'bg-zinc-900/80 text-zinc-500 border border-white/5'
                           }`}
                         >
@@ -335,7 +335,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                             {car.model}
                           </h3>
                         </div>
-                        <span className="shrink-0 font-mono text-sm font-light text-zinc-200">
+                        <span className="shrink-0 font-mono text-sm font-medium text-[#e5c97b]">
                           {formatCurrencyEur(car.priceEur, locale)}
                         </span>
                       </div>
@@ -365,8 +365,8 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                         }}
                         className={`w-full inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] transition duration-300 gt-ease cursor-pointer ${
                           isSelected
-                            ? 'bg-white text-zinc-950 hover:bg-zinc-200'
-                            : 'bg-white/[0.06] text-zinc-300 hover:bg-white/15 hover:text-white'
+                            ? 'bg-[#c8a24f] text-black hover:bg-[#d4af37]'
+                            : 'bg-white/[0.06] text-zinc-300 hover:bg-[#c8a24f]/20 hover:text-[#f0d890]'
                         }`}
                       >
                         <Compass className="h-3.5 w-3.5" />
@@ -382,11 +382,11 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
 
         {/* ===================== CONTEXTUAL GT7 TECHNICAL SPECS SIDE-PANE ===================== */}
         {specsOpen && (
-          <aside className="gt-stage-fade w-full lg:w-[340px] shrink-0 rounded-3xl border border-white/10 bg-zinc-950/85 p-6 backdrop-blur-2xl flex flex-col justify-between gap-6">
+          <aside className="gt-stage-fade w-full lg:w-[340px] shrink-0 rounded-3xl border border-[#c8a24f]/30 bg-black/90 p-6 backdrop-blur-2xl flex flex-col justify-between gap-6">
             <div className="space-y-5">
-              <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-4">
+              <div className="flex items-start justify-between gap-3 border-b border-[#c8a24f]/20 pb-4">
                 <div>
-                  <p className="text-[10px] uppercase tracking-[0.24em] text-zinc-500">
+                  <p className="text-[10px] uppercase tracking-[0.24em] text-[#c8a24f]">
                     {t.garage.specsTitle}
                   </p>
                   <h3 className="mt-1 text-lg font-light tracking-wide text-white">
@@ -400,7 +400,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                   type="button"
                   onClick={() => setSpecsOpen(false)}
                   aria-label={t.garage.hideSpecs}
-                  className="rounded-full border border-white/10 p-1.5 text-zinc-400 hover:border-white/30 hover:text-white transition cursor-pointer"
+                  className="rounded-full border border-white/10 p-1.5 text-zinc-400 hover:border-[#c8a24f]/60 hover:text-white transition cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -473,17 +473,17 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
               </p>
             </div>
 
-            <div className="space-y-3 border-t border-white/[0.08] pt-4">
+            <div className="space-y-3 border-t border-[#c8a24f]/20 pt-4">
               <div className="flex items-baseline justify-between">
                 <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500">EUR</span>
-                <span className="font-mono text-2xl font-light text-white">
+                <span className="font-mono text-2xl font-medium text-[#e5c97b]">
                   {formatCurrencyEur(activeCar.priceEur, locale)}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => onInspectCar(activeCar.id)}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-xs font-semibold uppercase tracking-[0.18em] text-zinc-950 transition duration-300 gt-ease hover:bg-zinc-200 cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#c8a24f] px-5 py-3 text-xs font-semibold uppercase tracking-[0.18em] text-black transition duration-300 gt-ease hover:bg-[#d4af37] cursor-pointer"
               >
                 <Compass className="h-4 w-4" />
                 {t.garage.inspect360}

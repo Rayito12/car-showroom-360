@@ -7,19 +7,19 @@
   body,
   #root {
     min-height: 100%;
-    background-color: #09090b;
-    color: #fafafa;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
+    background-color: #000000;
+    color: #ffffff;
+    font-family: 'Roboto', 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
     letter-spacing: -0.01em;
   }
 }
 
-/* Gran Turismo 7 neutral monochromatic museum studio lighting */
+/* Madrid Ocasión VO dark studio lighting with subtle metallic gold warmth */
 .studio-backdrop {
   background:
-    radial-gradient(ellipse 68% 42% at 50% 14%, rgba(255, 255, 255, 0.065), transparent 70%),
-    radial-gradient(ellipse 85% 32% at 50% 88%, rgba(255, 255, 255, 0.035), transparent 72%),
-    linear-gradient(180deg, #0c0c0e 0%, #070709 100%);
+    radial-gradient(ellipse 68% 42% at 50% 14%, rgba(200, 162, 79, 0.06), transparent 70%),
+    radial-gradient(ellipse 85% 32% at 50% 88%, rgba(255, 255, 255, 0.025), transparent 72%),
+    linear-gradient(180deg, #050506 0%, #000000 100%);
 }
 
 /* Soft studio floor reflection gradient */
@@ -27,9 +27,9 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.14) 25%,
-    rgba(255, 255, 255, 0.28) 50%,
-    rgba(255, 255, 255, 0.14) 75%,
+    rgba(200, 162, 79, 0.22) 25%,
+    rgba(212, 175, 55, 0.45) 50%,
+    rgba(200, 162, 79, 0.22) 75%,
     transparent 100%
   );
 }
@@ -57,48 +57,6 @@
 
 .hotspot-pulse {
   animation: hotspotPulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-/* Crisp 6000K Xenon / Laser LED headlight ignition */
-@keyframes headlightIgnite {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.5);
-    filter: brightness(1);
-  }
-  28% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1.3);
-    filter: brightness(1.85);
-  }
-  100% {
-    opacity: 0.94;
-    transform: translate(-50%, -50%) scale(1);
-    filter: brightness(1.1);
-  }
-}
-
-.headlight-ignite {
-  animation: headlightIgnite 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-@keyframes beamSweep {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, -8%) scaleY(0.35);
-  }
-  42% {
-    opacity: 0.82;
-    transform: translate(-50%, -8%) scaleY(1.04);
-  }
-  100% {
-    opacity: 0.68;
-    transform: translate(-50%, -8%) scaleY(1);
-  }
-}
-
-.headlight-beam {
-  animation: beamSweep 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Cinematic vehicle crossfade on selection */
