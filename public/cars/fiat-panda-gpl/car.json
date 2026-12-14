@@ -1,0 +1,229 @@
+{
+  "id": "fiat-panda-gpl",
+  "make": "Fiat",
+  "model": "Panda 1.2 GPL",
+  "year": 2008,
+  "trim": "Euro 5 | LPG Tank 2034",
+  "priceEur": 3750,
+  "mileageKm": 80000,
+  "powerHp": 60,
+  "drivetrain": {
+    "en": "Front-Wheel Drive (FWD)",
+    "es-ES": "Tracción delantera (FWD)"
+  },
+  "weightKg": 980,
+  "transmission": {
+    "en": "5-Speed Manual",
+    "es-ES": "Manual 5 velocidades"
+  },
+  "fuel": {
+    "en": "LPG / Petrol (Euro 5)",
+    "es-ES": "GLP / Gasolina (Euro 5)"
+  },
+  "color": {
+    "en": "Beige Metallic",
+    "es-ES": "Beige Metalizado"
+  },
+  "colorHex": "#B5A582",
+  "location": "Pieve Emanuele (MI), Italia",
+  "summary": {
+    "en": "Economical 2008 Fiat Panda 1.2 LPG (60 HP, Euro 5) in Beige with road-tax exemption until 2027 and LPG tank valid through 2034. Rebuilt engine (~80,000 km; cluster reads 225,000 km), timing belt done 08/2024, serviced 11/2026, includes 12-month dealer warranty.",
+    "es-ES": "Económico Fiat Panda 1.2 GLP de 2008 (60 CV, Euro 5) en Beige con exención de impuesto de circulación hasta 2027 y depósito GLP vigente hasta 2034. Motor regenerado (~80.000 km; cuadro marca 225.000 km), correa cambiada en 08/2024, revisión 11/2026 y garantía de 12 meses."
+  },
+  "heroFrame": "/cars/fiat-panda-gpl/exterior/frame_001.jpg",
+  "headlights": [
+    {
+      "x": 14.2,
+      "y": 55.0
+    },
+    {
+      "x": 34.5,
+      "y": 61.5
+    }
+  ],
+  "exterior": {
+    "frameCount": 7,
+    "framePattern": "/cars/fiat-panda-gpl/exterior/frame_{index}.jpg",
+    "initialFrame": 1,
+    "padLength": 3
+  },
+  "hotspots": [
+    {
+      "id": "interior-cabin",
+      "type": "interior",
+      "category": "interior",
+      "mode": "pinned",
+      "title": {
+        "en": "Interior Cabin 360°",
+        "es-ES": "Habitáculo Interior 360°"
+      },
+      "description": {
+        "en": "Practical 5-door city-car interior with air conditioning, electric front windows, City power steering, and MP3/CD radio.",
+        "es-ES": "Práctico interior urbano de 5 puertas con aire acondicionado, elevalunas eléctricos delanteros, dirección asistida City y radio CD/MP3."
+      },
+      "position": [
+        56,
+        38
+      ],
+      "visibleFrames": [
+        1,
+        7
+      ]
+    },
+    {
+      "id": "trunk-space",
+      "type": "detail",
+      "category": "trunk",
+      "mode": "pinned",
+      "title": {
+        "en": "Trunk & LPG Tank (Valid 2034)",
+        "es-ES": "Maletero y Depósito GLP (Vigente 2034)"
+      },
+      "description": {
+        "en": "Clean hatchback cargo bay with spare wheel included and certified toroidal LPG tank inspected through 2034.",
+        "es-ES": "Maletero limpio y funcional con rueda de repuesto incluida y depósito toroidal de GLP homologado hasta 2034."
+      },
+      "image": "/cars/fiat-panda-gpl/details/trunk.jpg",
+      "specs": [
+        {
+          "label": {
+            "en": "LPG Expiry",
+            "es-ES": "Caducidad GLP"
+          },
+          "value": "2034"
+        },
+        {
+          "label": {
+            "en": "Tax Exemption",
+            "es-ES": "Exención impuesto"
+          },
+          "value": {
+            "en": "Until 2027",
+            "es-ES": "Hasta 2027"
+          }
+        }
+      ],
+      "position": [
+        50,
+        56
+      ],
+      "visibleFrames": [
+        5,
+        7
+      ]
+    },
+    {
+      "id": "seats-detail",
+      "type": "detail",
+      "category": "feature",
+      "mode": "pinned",
+      "title": {
+        "en": "Two-Tone Cloth Upholstery",
+        "es-ES": "Tapicería Bicolor en Tela"
+      },
+      "description": {
+        "en": "Well-kept beige and charcoal cloth seats with folding rear bench and 5-door accessibility.",
+        "es-ES": "Asientos en tela bicolor beige y gris antracita en buen estado con banqueta trasera abatible y acceso de 5 puertas."
+      },
+      "image": "/cars/fiat-panda-gpl/details/seats.jpg",
+      "position": [
+        44,
+        52
+      ],
+      "visibleFrames": [
+        3,
+        5
+      ]
+    },
+    {
+      "id": "condition-note",
+      "type": "condition",
+      "category": "condition",
+      "severity": "notice",
+      "mode": "pinned",
+      "title": {
+        "en": "Rebuilt Engine & Service Note",
+        "es-ES": "Nota de Motor Regenerado"
+      },
+      "description": {
+        "en": "Full transparency: engine was rebuilt by the previous owner (~80,000 km on engine; dashboard odometer displays 225,000 km). Timing belt replaced 08/2024, last serviced 11/2026, 12-month dealer warranty included.",
+        "es-ES": "Transparencia total: motor regenerado por el anterior propietario (~80.000 km en motor; el cuadro marca 225.000 km). Correa de distribución cambiada en 08/2024, última revisión 11/2026 y 12 meses de garantía."
+      },
+      "image": "/cars/fiat-panda-gpl/details/front.jpg",
+      "specs": [
+        {
+          "label": {
+            "en": "Engine Km",
+            "es-ES": "Km Motor"
+          },
+          "value": "~80,000 km"
+        },
+        {
+          "label": {
+            "en": "Cluster Km",
+            "es-ES": "Km Cuadro"
+          },
+          "value": "225,000 km"
+        },
+        {
+          "label": {
+            "en": "Timing Belt",
+            "es-ES": "Distribución"
+          },
+          "value": "08/2024"
+        },
+        {
+          "label": {
+            "en": "Warranty",
+            "es-ES": "Garantía"
+          },
+          "value": {
+            "en": "12 Months",
+            "es-ES": "12 Meses"
+          }
+        }
+      ],
+      "position": [
+        32,
+        54
+      ],
+      "visibleFrames": [
+        1,
+        3
+      ]
+    }
+  ],
+  "interior": {
+    "panoramaUrl": "/cars/fiat-panda-gpl/interior/cabin_360.jpg",
+    "defaultYaw": 0.0,
+    "defaultPitch": -0.05,
+    "hotspots": [
+      {
+        "id": "int-odometer",
+        "yaw": -0.22,
+        "pitch": 0.08,
+        "title": {
+          "en": "Instrument Cluster & Odometer",
+          "es-ES": "Cuadro e Instrumentación"
+        },
+        "description": {
+          "en": "Clear analog dials showing 225,000 chassis km (rebuilt 1.2L engine has ~80,000 km). Last serviced in 11/2026.",
+          "es-ES": "Cuadro analógico marcando 225.000 km de chasis (motor 1.2 regenerado con ~80.000 km). Última revisión en 11/2026."
+        }
+      },
+      {
+        "id": "int-infotainment",
+        "yaw": 0.24,
+        "pitch": -0.05,
+        "title": {
+          "en": "Center Stack, A/C & City Mode",
+          "es-ES": "Consola, A/C y Modo City"
+        },
+        "description": {
+          "en": "High-mounted 5-speed shifter, manual air conditioning, CD/MP3 stereo, electric front window switches, and Fiat Dualdrive City steering.",
+          "es-ES": "Palanca de 5 velocidades elevada, aire acondicionado, radio CD/MP3, elevalunas eléctricos y dirección asistida Dualdrive City."
+        }
+      }
+    ]
+  }
+}

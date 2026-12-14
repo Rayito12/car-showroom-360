@@ -1,0 +1,289 @@
+{
+  "id": "audi-r8-v10-performance",
+  "make": "Audi",
+  "model": "R8 V10 Performance",
+  "year": 2021,
+  "trim": "5.2 V10 quattro | Carbon | Ceramic",
+  "priceEur": 127850,
+  "mileageKm": 40000,
+  "powerHp": 620,
+  "drivetrain": {
+    "en": "quattro AWD (4x4)",
+    "es-ES": "Tracción total quattro (4x4)"
+  },
+  "weightKg": 1595,
+  "transmission": {
+    "en": "Automatic (S tronic)",
+    "es-ES": "Automático (S tronic)"
+  },
+  "fuel": {
+    "en": "Petrol (Euro 6e)",
+    "es-ES": "Gasolina (Euro 6e)"
+  },
+  "color": {
+    "en": "Tango Red Metallic",
+    "es-ES": "Rojo Tango Metalizado"
+  },
+  "colorHex": "#B91C1C",
+  "location": "Bolzano (BZ), Italia",
+  "summary": {
+    "en": "Single-owner, accident-free Italian-spec 2021 Audi R8 5.2 V10 Performance quattro (620 HP) in Tango Red Metallic with black Nappa leather & red contrast stitching. Full official Audi service history (last service 11/2026), Carbon exterior & interior packages, and Carbon-Ceramic brakes.",
+    "es-ES": "Audi R8 5.2 V10 Performance quattro (620 CV) de único propietario, sin accidentes y versión Italia en Rojo Tango Metalizado con cuero Nappa negro y costuras rojas. Historial oficial Audi completo (última revisión 11/2026), paquete Carbono exterior/interior y frenos carbocerámicos."
+  },
+  "heroFrame": "/cars/audi-r8-v10-performance/exterior/frame_001.jpg",
+  "headlights": [
+    {
+      "x": 9.2,
+      "y": 66.5
+    },
+    {
+      "x": 39.5,
+      "y": 70.0
+    }
+  ],
+  "exterior": {
+    "frameCount": 6,
+    "framePattern": "/cars/audi-r8-v10-performance/exterior/frame_{index}.jpg",
+    "initialFrame": 1,
+    "padLength": 3
+  },
+  "hotspots": [
+    {
+      "id": "interior-cabin",
+      "type": "interior",
+      "category": "interior",
+      "mode": "pinned",
+      "title": {
+        "en": "Interior Cabin 360°",
+        "es-ES": "Habitáculo Interior 360°"
+      },
+      "description": {
+        "en": "Step inside the R8 V10 Performance cockpit with diamond-stitched Nappa leather, glossy carbon inlays, and Audi Virtual Cockpit.",
+        "es-ES": "Explora el habitáculo del R8 V10 Performance con cuero Nappa con costuras en rombo, inserciones en carbono brillo y Audi Virtual Cockpit."
+      },
+      "position": [
+        54,
+        43
+      ],
+      "visibleFrames": [
+        1,
+        6
+      ]
+    },
+    {
+      "id": "engine-bay",
+      "type": "detail",
+      "category": "engine",
+      "mode": "pinned",
+      "title": {
+        "en": "5.2L Naturally Aspirated V10",
+        "es-ES": "Motor V10 5.2 Atmosférico"
+      },
+      "description": {
+        "en": "Mid-mounted 5,204 cc naturally aspirated V10 producing 620 HP (456 kW). Regularly serviced at official Audi workshops (latest service 11/2026).",
+        "es-ES": "Motor V10 atmosférico central de 5.204 cc y 620 CV (456 kW). Mantenimiento certificado en servicio oficial Audi (última revisión 11/2026)."
+      },
+      "image": "/cars/audi-r8-v10-performance/details/engine.jpg",
+      "specs": [
+        {
+          "label": {
+            "en": "Power",
+            "es-ES": "Potencia"
+          },
+          "value": "620 HP / 456 kW"
+        },
+        {
+          "label": {
+            "en": "Engine",
+            "es-ES": "Motor"
+          },
+          "value": "5.2L V10 (5,204 cc)"
+        },
+        {
+          "label": {
+            "en": "Consumption",
+            "es-ES": "Consumo"
+          },
+          "value": "13.1 l/100 km"
+        },
+        {
+          "label": {
+            "en": "Service",
+            "es-ES": "Mantenimiento"
+          },
+          "value": {
+            "en": "Official Audi (11/2026)",
+            "es-ES": "Oficial Audi (11/2026)"
+          }
+        }
+      ],
+      "position": [
+        50,
+        48
+      ],
+      "visibleFrames": [
+        4,
+        6
+      ]
+    },
+    {
+      "id": "wheel-brake",
+      "type": "detail",
+      "category": "wheel",
+      "mode": "pinned",
+      "title": {
+        "en": "Carbon-Ceramic Brakes & 20\" Wheels",
+        "es-ES": "Frenos Carbocerámicos y Llantas 20\""
+      },
+      "description": {
+        "en": "20-inch machined performance alloy wheels paired with front and rear Audi Carbon-Ceramic brake discs and anthracite calipers.",
+        "es-ES": "Llantas deportivas de 20 pulgadas con equipo de frenos carbocerámicos delanteros y traseros con pinzas en color antracita."
+      },
+      "image": "/cars/audi-r8-v10-performance/details/wheel.jpg",
+      "specs": [
+        {
+          "label": {
+            "en": "Brakes",
+            "es-ES": "Frenos"
+          },
+          "value": {
+            "en": "Carbon-Ceramic",
+            "es-ES": "Carbocerámicos"
+          }
+        },
+        {
+          "label": {
+            "en": "Calipers",
+            "es-ES": "Pinzas"
+          },
+          "value": {
+            "en": "Anthracite Gloss",
+            "es-ES": "Antracita brillo"
+          }
+        }
+      ],
+      "position": [
+        63,
+        72
+      ],
+      "visibleFrames": [
+        1,
+        4
+      ]
+    },
+    {
+      "id": "trunk-space",
+      "type": "detail",
+      "category": "trunk",
+      "mode": "pinned",
+      "title": {
+        "en": "Front Luggage Compartment",
+        "es-ES": "Maletero Delantero"
+      },
+      "description": {
+        "en": "Clean carpeted front luggage compartment ideal for weekend travel bags, complete with factory charging socket and tie-down loops.",
+        "es-ES": "Maletero delantero tapizado e impecable, ideal para equipaje de fin de semana, con toma de corriente y argollas de sujeción."
+      },
+      "image": "/cars/audi-r8-v10-performance/details/trunk.jpg",
+      "specs": [
+        {
+          "label": {
+            "en": "Location",
+            "es-ES": "Ubicación"
+          },
+          "value": {
+            "en": "Front Frunk",
+            "es-ES": "Delantero"
+          }
+        },
+        {
+          "label": {
+            "en": "Condition",
+            "es-ES": "Estado"
+          },
+          "value": {
+            "en": "Spotless",
+            "es-ES": "Impecable"
+          }
+        }
+      ],
+      "position": [
+        32,
+        58
+      ],
+      "visibleFrames": [
+        1,
+        3
+      ]
+    },
+    {
+      "id": "carbon-package",
+      "type": "detail",
+      "category": "feature",
+      "mode": "pinned",
+      "title": {
+        "en": "Gloss Carbon Exterior Package",
+        "es-ES": "Paquete Exterior en Carbono"
+      },
+      "description": {
+        "en": "Factory glossy carbon-fiber sideblades, fixed rear wing, rear diffuser, and mirror housings paired with matte-black R8 badging.",
+        "es-ES": "Sideblades en fibra de carbono brillo de fábrica, alerón trasero fijo, difusor y carcasas de retrovisores con emblemas R8 en negro."
+      },
+      "image": "/cars/audi-r8-v10-performance/details/carbon.jpg",
+      "position": [
+        75,
+        52
+      ],
+      "visibleFrames": [
+        1,
+        6
+      ]
+    }
+  ],
+  "interior": {
+    "panoramaUrl": "/cars/audi-r8-v10-performance/interior/cabin_360.jpg",
+    "defaultYaw": 0.0,
+    "defaultPitch": -0.05,
+    "hotspots": [
+      {
+        "id": "int-odometer",
+        "yaw": -0.28,
+        "pitch": 0.05,
+        "title": {
+          "en": "Audi Virtual Cockpit & Performance Wheel",
+          "es-ES": "Audi Virtual Cockpit y Volante Performance"
+        },
+        "description": {
+          "en": "12.3-inch Audi Virtual Cockpit with Performance mode, flat-bottom Alcantara/leather wheel with satellite Start/Stop & Drive Select buttons. 40,000 verified km.",
+          "es-ES": "Cuadro digital Audi Virtual Cockpit de 12,3\" con modo Performance y volante deportivo con botones satélite de arranque y Drive Select. 40.000 km certificados."
+        }
+      },
+      {
+        "id": "int-console",
+        "yaw": 0.18,
+        "pitch": -0.18,
+        "title": {
+          "en": "Gloss Carbon Console & MMI Touch",
+          "es-ES": "Consola en Carbono y MMI Touch"
+        },
+        "description": {
+          "en": "Glossy carbon-fiber center console with MMI Navigation Plus, rotary touch controller, and Head-Up Display.",
+          "es-ES": "Consola central en fibra de carbono brillo con MMI Navigation Plus, mando táctil y Head-Up Display."
+        }
+      },
+      {
+        "id": "int-seats",
+        "yaw": 0.45,
+        "pitch": -0.15,
+        "title": {
+          "en": "R8 Sport Nappa Leather Seats",
+          "es-ES": "Asientos Deportivos R8 en Cuero Nappa"
+        },
+        "description": {
+          "en": "Heated, power-adjustable R8 sport bucket seats finished in black Nappa leather with diamond quilting and red contrast stitching.",
+          "es-ES": "Asientos deportivos R8 eléctricos y calefactados en cuero Nappa negro con pespunte en rombo y costuras rojas en contraste."
+        }
+      }
+    ]
+  }
+}

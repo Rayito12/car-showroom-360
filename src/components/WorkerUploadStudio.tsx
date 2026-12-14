@@ -134,9 +134,9 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '');
 
-    const exteriorUrls = assets.exterior?.urls ?? ['/cars/apex-gtr-coupe/exterior/frame_001.jpg'];
+    const exteriorUrls = assets.exterior?.urls ?? ['/cars/audi-r8-v10-performance/exterior/frame_001.jpg'];
     const heroFrame = exteriorUrls[0];
-    const interiorUrl = assets.interior?.urls[0] ?? '/cars/apex-gtr-coupe/interior/cabin_360.jpg';
+    const interiorUrl = assets.interior?.urls[0] ?? '/cars/audi-r8-v10-performance/interior/cabin_360.jpg';
 
     const hotspots: ExteriorHotspot[] = [
       {

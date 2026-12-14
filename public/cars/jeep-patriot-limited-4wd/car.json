@@ -1,0 +1,219 @@
+{
+  "id": "jeep-patriot-limited-4wd",
+  "make": "Jeep",
+  "model": "Patriot 2.0 CRD",
+  "year": 2008,
+  "trim": "Limited 4WD",
+  "priceEur": 1800,
+  "mileageKm": 232972,
+  "powerHp": 140,
+  "drivetrain": {
+    "en": "4WD (4x4)",
+    "es-ES": "Tracción 4x4 (4WD)"
+  },
+  "weightKg": 1570,
+  "transmission": {
+    "en": "6-Speed Manual",
+    "es-ES": "Manual 6 velocidades"
+  },
+  "fuel": {
+    "en": "Diesel (Euro 4)",
+    "es-ES": "Diésel (Euro 4)"
+  },
+  "color": {
+    "en": "Forest Green Metallic",
+    "es-ES": "Verde Metalizado"
+  },
+  "colorHex": "#364B37",
+  "location": "Carignano (TO), Italia",
+  "summary": {
+    "en": "2008 Jeep Patriot 2.0 CRD Limited 4WD (140 HP, 6-speed manual, 1,570 kg) in Metallic Green with 232,972 km. Good bodywork, alloy wheels, A/C, and leather-trimmed cabin. Transparent as-is trade offer: engine runs with valve-cover/oil-pan seepage and driveshaft vibration.",
+    "es-ES": "Jeep Patriot 2.0 CRD Limited 4WD de 2008 (140 CV, manual 6 vel., 1.570 kg) en Verde Metalizado con 232.972 km. Carrocería en buen estado, llantas de aleación y aire acondicionado. Venta transparente en el estado actual: motor en marcha con pérdida de aceite y vibración en árbol de transmisión."
+  },
+  "heroFrame": "/cars/jeep-patriot-limited-4wd/exterior/frame_001.jpg",
+  "headlights": [
+    {
+      "x": 11.8,
+      "y": 46.5
+    },
+    {
+      "x": 38.8,
+      "y": 53.5
+    }
+  ],
+  "exterior": {
+    "frameCount": 8,
+    "framePattern": "/cars/jeep-patriot-limited-4wd/exterior/frame_{index}.jpg",
+    "initialFrame": 1,
+    "padLength": 3
+  },
+  "hotspots": [
+    {
+      "id": "interior-cabin",
+      "type": "interior",
+      "category": "interior",
+      "mode": "pinned",
+      "title": {
+        "en": "Interior Cabin 360°",
+        "es-ES": "Habitáculo Interior 360°"
+      },
+      "description": {
+        "en": "Spacious 5-seat Limited interior with two-tone brown/beige upholstery, air conditioning, CD/MP3 stereo, and 6-speed manual gearbox.",
+        "es-ES": "Amplio interior Limited de 5 plazas con tapicería bicolor marrón/beige, aire acondicionado, radio CD/MP3 y cambio manual de 6 velocidades."
+      },
+      "position": [
+        58,
+        36
+      ],
+      "visibleFrames": [
+        1,
+        8
+      ]
+    },
+    {
+      "id": "trunk-space",
+      "type": "detail",
+      "category": "trunk",
+      "mode": "pinned",
+      "title": {
+        "en": "Cargo Area & Folding Rear Seats",
+        "es-ES": "Maletero y Asientos Abatibles"
+      },
+      "description": {
+        "en": "Wide flat-floor SUV cargo bay with retractable parcel shelf and fold-flat rear bench for bulky gear.",
+        "es-ES": "Amplio maletero SUV de suelo plano con bandeja retráctil y asientos traseros abatibles para gran capacidad de carga."
+      },
+      "image": "/cars/jeep-patriot-limited-4wd/details/trunk.jpg",
+      "specs": [
+        {
+          "label": {
+            "en": "Doors / Seats",
+            "es-ES": "Puertas / Plazas"
+          },
+          "value": "5 / 5"
+        },
+        {
+          "label": {
+            "en": "Curb Weight",
+            "es-ES": "Peso en vacío"
+          },
+          "value": "1,570 kg"
+        }
+      ],
+      "position": [
+        50,
+        52
+      ],
+      "visibleFrames": [
+        5,
+        7
+      ]
+    },
+    {
+      "id": "seats-detail",
+      "type": "detail",
+      "category": "feature",
+      "mode": "pinned",
+      "title": {
+        "en": "Limited Two-Tone Interior",
+        "es-ES": "Interior Limited Bicolor"
+      },
+      "description": {
+        "en": "Two-tone leather/vinyl Limited trim seats with center armrest, remote central locking, fog lights, and ABS.",
+        "es-ES": "Asientos acabado Limited bicolor con reposabrazos central, cierre centralizado con mando, antinieblas y ABS."
+      },
+      "image": "/cars/jeep-patriot-limited-4wd/details/seats.jpg",
+      "position": [
+        48,
+        44
+      ],
+      "visibleFrames": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "condition-note",
+      "type": "condition",
+      "category": "condition",
+      "severity": "moderate",
+      "mode": "pinned",
+      "title": {
+        "en": "Mechanical & Arch Condition (As-Is)",
+        "es-ES": "Estado Mecánico y Aleta (Tal cual)"
+      },
+      "description": {
+        "en": "Full transparency: bodywork is overall good with a minor scuff on the wheel arch. Engine runs, however valve-cover oil leak, oil-pan seepage, and driveshaft vibration are present. Sold strictly as-is.",
+        "es-ES": "Transparencia total: carrocería en buen estado general con leve roce en el paso de rueda. El motor funciona pero presenta fuga en tapa de balancines, pérdida en cárter y vibración en árbol de transmisión. Se vende tal cual."
+      },
+      "image": "/cars/jeep-patriot-limited-4wd/details/condition.jpg",
+      "specs": [
+        {
+          "label": {
+            "en": "Sale Terms",
+            "es-ES": "Condición"
+          },
+          "value": {
+            "en": "Sold As-Is",
+            "es-ES": "Venta tal cual"
+          }
+        },
+        {
+          "label": {
+            "en": "Engine",
+            "es-ES": "Motor"
+          },
+          "value": "2.0 CRD 140 HP (1,968 cc)"
+        },
+        {
+          "label": {
+            "en": "Mileage",
+            "es-ES": "Kilometraje"
+          },
+          "value": "232,972 km"
+        }
+      ],
+      "position": [
+        68,
+        70
+      ],
+      "visibleFrames": [
+        1,
+        8
+      ]
+    }
+  ],
+  "interior": {
+    "panoramaUrl": "/cars/jeep-patriot-limited-4wd/interior/cabin_360.jpg",
+    "defaultYaw": 0.0,
+    "defaultPitch": -0.05,
+    "hotspots": [
+      {
+        "id": "int-odometer",
+        "yaw": -0.3,
+        "pitch": 0.05,
+        "title": {
+          "en": "Digital Odometer (232,972 km)",
+          "es-ES": "Cuentakilómetros Digital (232.972 km)"
+        },
+        "description": {
+          "en": "Instrument cluster displaying verified listing mileage of 232,972 km on the 2.0 CRD diesel powertrain.",
+          "es-ES": "Cuadro de instrumentos mostrando el kilometraje del anuncio (232.972 km) en el motor 2.0 CRD diésel."
+        }
+      },
+      {
+        "id": "int-infotainment",
+        "yaw": 0.16,
+        "pitch": -0.08,
+        "title": {
+          "en": "Center Console & 4WD Lock",
+          "es-ES": "Consola Central y Bloqueo 4WD"
+        },
+        "description": {
+          "en": "Silver-accented center stack with CD/MP3 audio, manual climate controls, and 6-speed manual transmission with 4WD selector.",
+          "es-ES": "Consola central plateada con radio CD/MP3, climatización manual y cambio manual de 6 velocidades con tracción 4WD."
+        }
+      }
+    ]
+  }
+}
