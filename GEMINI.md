@@ -1,17 +1,17 @@
-# APEX 360° Car Showroom — Project Rules (`GEMINI.md`)
+# Madrid Ocasión VO — 360° Car Showroom Project Rules (`GEMINI.md`)
 
 ## Product & UX Rules
-- **Minimal Customer Header:** Show only the brand logo and `EN | ES` (Spain, `es-ES`) language toggle in the top header. Do **not** add "360° Showroom" or "Worker Upload" tabs to customer navigation.
+- **Minimal Customer Header:** Show only the official **Madrid Ocasión VO** logo (`/logo-madridocasion.png`) and `EN | ES` (Spain, `es-ES`) language toggle in the top header. Do **not** add "360° Showroom" or "Worker Upload" tabs to customer navigation.
 - **Showroom Entry:** Customers enter the 360° Exterior/Interior viewer exclusively by clicking **Inspect in 360°** from the Garage.
-- **Discreet Staff Portal:** Keep the Worker Upload Studio hidden from normal customer flow; expose it only via the subtle footer **Staff Portal / Acceso Personal** link, `Ctrl+Shift+U`, or `?staff=1`.
-- **Garage Selector:** Support both **Gran Turismo 3-Car Wheel Mode** (previous, selected center, next visible simultaneously) and **Grid Mode** (selecting a car highlights it and ignites its headlights ON). Always render the vehicle's **real uploaded exterior image** (`heroFrame`) on both Wheel and Grid.
+- **Discreet Staff Portal & Company Footer:** Keep the Worker Upload Studio hidden from normal customer flow; expose it only via the subtle footer **Staff Portal / Acceso Personal** link, `Ctrl+Shift+U`, or `?staff=1`. Include Madrid Ocasión VO contact info (`C/ Valdemorillo 33, Alcorcón, Madrid`, `+34 688 824 146`, `info@madridocasion.es`) in the footer.
+- **Garage Selector:** Support both **Gran Turismo 3-Car Wheel Mode** (previous, selected center, next visible simultaneously) and **Grid Mode** (selecting a car highlights it with a crisp metallic gold border and subtle elevation — **do not** add synthetic headlight flare/beam overlays). Always render the vehicle's **real uploaded exterior image** (`heroFrame`) on both Wheel and Grid.
 - **Contextual Technical Specs:** Keep the initial Garage view clutter-free; display technical specs (**Power**, **Drivetrain**, **Weight**, **Color with swatch**, Mileage, Fuel, Gearbox, Location) in the contextual side-pane when a vehicle is selected or toggled.
 - **Worker Upload Checklist:** Enforce category-by-category photo checklist (Exterior 360°, Interior 360°, Engine Bay, Trunk, Wheels & Brakes, optional Condition Note) with both **Upload from Device** and **Google Drive / Cloud URL** import.
 
-## Visual & Motion Guidelines (Gran Turismo 7 Museum Aesthetic)
-- **Monochromatic Studio Palette:** Use neutral obsidian/graphite/white surfaces (`#09090b`, `#111215`, `border-white/10`) so each car's paint color pops.
-- **Lighting & Reflections:** Neutral overhead softbox highlights, subtle floor reflection line, and crisp `6000K` white Xenon/LED headlight flares + floor beam wash.
-- **Typography & Motion:** Clean sans-serif with generous letter-spacing (`tracking-[0.14em..0.26em]`), `font-light` titles, and weighted `cubic-bezier(0.22, 1, 0.36, 1)` transitions.
+## Visual & Motion Guidelines (Madrid Ocasión VO Studio Aesthetic)
+- **Brand Palette (`madridocasion.es`):** Pure black (`#000000`) canvas and dark neutral surfaces (`#050506`, `bg-zinc-950`) with metallic gold (`#c8a24f` / `#d4af37`) primary CTAs, borders, and active indicators, and crisp white (`#ffffff`) typography so each car's paint color pops.
+- **Lighting & Reflections:** Subtle overhead softbox sheen and soft gold-tinted floor reflection line; keep vehicle photography authentic without fake headlight glow overlays.
+- **Typography & Motion:** Clean sans-serif (`Roboto` / `Inter`) with generous letter-spacing (`tracking-[0.14em..0.26em]`), `font-light` titles, and weighted `cubic-bezier(0.22, 1, 0.36, 1)` transitions.
 
 ## Architecture & Technical Guardrails
 - **Zero-Code Inventory:** Vehicles live in `public/cars/<car-id>/car.json` + `public/cars/index.json` with inline `{ "en": "...", "es-ES": "..." }` localized fields (plain-string fallback supported).
