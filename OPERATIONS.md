@@ -67,5 +67,5 @@ Every push to `main` automatically runs `npm run typecheck`, `npm test`, `npm ru
 - **Health Endpoint:** Point UptimeRobot / Better Stack / Cloudflare Health Checks to:
   `https://car-showroom-360.fl400.workers.dev/health`
   Expected HTTP `200` response: `{ "status": "ok", "db": "connected", "r2": "connected" }`.
-- **Weekly R2 Cleanup Cron (`0 3 * * 0` — Sundays 03:00 UTC):**
+- **Weekly R2 Cleanup Cron (`0 3 * * SUN` — Sundays 03:00 UTC):**
   Automatically purges R2 folders for cars soft-deleted more than 30 days ago using single-call batch `bucket.delete(keys)` (capped at 15 cars/run to stay well under the Cloudflare Workers Free plan 50-subrequest limit).
