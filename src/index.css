@@ -1,0 +1,99 @@
+@import "tailwindcss";
+@import "@photo-sphere-viewer/core/index.css";
+@import "@photo-sphere-viewer/markers-plugin/index.css";
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #090b0e;
+    color: #f4f4f5;
+  }
+}
+
+/* Luxury automotive studio backdrop */
+.studio-backdrop {
+  background:
+    radial-gradient(ellipse 70% 50% at 50% 24%, rgba(38, 49, 68, 0.45), transparent 72%),
+    radial-gradient(ellipse 90% 40% at 50% 95%, rgba(229, 169, 60, 0.08), transparent 70%),
+    linear-gradient(180deg, #0b0e13 0%, #07090c 100%);
+}
+
+/* Pulsing hotspot ring */
+@keyframes hotspotPulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  75% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+.hotspot-pulse {
+  animation: hotspotPulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Headlight ignition startup flash & volumetric glow */
+@keyframes headlightIgnite {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.55);
+    filter: brightness(1);
+  }
+  30% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.28);
+    filter: brightness(1.75);
+  }
+  100% {
+    opacity: 0.94;
+    transform: translate(-50%, -50%) scale(1);
+    filter: brightness(1.1);
+  }
+}
+
+.headlight-ignite {
+  animation: headlightIgnite 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes beamSweep {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -8%) scaleY(0.4);
+  }
+  40% {
+    opacity: 0.85;
+    transform: translate(-50%, -8%) scaleY(1.06);
+  }
+  100% {
+    opacity: 0.72;
+    transform: translate(-50%, -8%) scaleY(1);
+  }
+}
+
+.headlight-beam {
+  animation: beamSweep 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(229, 169, 60, 0.45);
+}
