@@ -25,15 +25,12 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Enable R2 once in Cloudflare Dashboard (free 10 GB/mo tier), run:
-  //   npx wrangler r2 bucket create car-showroom-360-media
-  // then uncomment the block below and redeploy:
-  // "r2_buckets": [
-  //   {
-  //     "binding": "MEDIA_BUCKET",
-  //     "bucket_name": "car-showroom-360-media"
-  //   }
-  // ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA_BUCKET",
+      "bucket_name": "car-showroom-360-media"
+    }
+  ],
   "triggers": {
     "crons": ["0 3 * * SUN"]
   }

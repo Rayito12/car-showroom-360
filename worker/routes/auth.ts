@@ -77,7 +77,8 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
   const baseUrl = (c.env.APP_BASE_URL || new URL(c.req.url).origin).replace(/\/$/, '');
   const verifyUrl = `${baseUrl}/api/auth/verify?token=${encodeURIComponent(rawToken)}`;
 
-  if (!c.env.RESEND_API_KEY) {
+  const resendApiKey = c.env.RESEND_API_KEY || c.env.RESEND_API_KE;
+  if (!resendApiKey) {
     console.log(
       JSON.stringify({
         level: 'warn',
@@ -98,7 +99,7 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
   const resendResp = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${c.env.RESEND_API_KEY}`,
+      Authorization: `Bearer ${resendApiKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({

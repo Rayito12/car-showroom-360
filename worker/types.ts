@@ -1,8 +1,10 @@
-export interface WorkerEnv extends Env {
+export interface WorkerEnv extends Omit<Env, 'MEDIA_BUCKET'> {
   /** Optional until R2 is enabled on the Cloudflare account and bound in wrangler.jsonc */
   MEDIA_BUCKET?: R2Bucket;
   JWT_SECRET?: string;
   RESEND_API_KEY?: string;
+  /** Bridges existing Cloudflare secret name typo (missing trailing Y) */
+  RESEND_API_KE?: string;
   RESEND_FROM_EMAIL?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
