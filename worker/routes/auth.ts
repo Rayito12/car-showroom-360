@@ -33,7 +33,20 @@ export async function requireAuth(
     return c.json({ error: 'invalid_session', message: 'Session expired or invalid.' }, 401);
   }
 
-  c.set('session', session);
+  const dbUser = await c.env.DB.prepare('SELECT id, tenant_id, email, role FROM users WHERE id = ?')
+    .bind(session.sub)
+    .first<UserRow>();
+
+  if (!dbUser) {
+    return c.json({ error: 'user_revoked', message: 'Your account access has been revoked.' }, 401);
+  }
+
+  c.set('session', {
+    ...session,
+    email: dbUser.email,
+    tenantId: dbUser.tenant_id,
+    role: dbUser.role,
+  });
   await next();
 }
 

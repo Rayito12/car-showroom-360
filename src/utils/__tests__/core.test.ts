@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { resolveHotspotPosition } from '../hotspotInterpolation';
-import { normalizeCloudImageUrl } from '../cloudImport';
+import { normalizeCloudImageUrl, normalizeCloudImageUrls } from '../cloudImport';
+import { extractGoogleAppId } from '../googleDrivePicker';
 import { resolveLocalizedText } from '../../i18n/I18nContext';
-import type { ExteriorHotspot } from '../../types/car';
+import { computeDiscountPercent, type ExteriorHotspot } from '../../types/car';
 
 describe('hotspotInterpolation', () => {
   const trackedHotspot: ExteriorHotspot = {
@@ -61,7 +62,7 @@ describe('hotspotInterpolation', () => {
   });
 });
 
-describe('normalizeCloudImageUrl', () => {
+describe('normalizeCloudImageUrl & normalizeCloudImageUrls', () => {
   it('converts Google Drive /file/d/<id>/view links to direct image URLs', () => {
     const res = normalizeCloudImageUrl(
       'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing',
@@ -79,6 +80,37 @@ describe('normalizeCloudImageUrl', () => {
   it('rejects non-http URLs', () => {
     expect(normalizeCloudImageUrl('javascript:alert(1)')).toBeNull();
     expect(normalizeCloudImageUrl('not a url')).toBeNull();
+  });
+
+  it('splits and deduplicates multiple Google Drive and image URLs', () => {
+    const input = [
+      'https://drive.google.com/file/d/1FrameOneId/view?usp=sharing',
+      'https://drive.google.com/file/d/1FrameTwoId/view?usp=sharing, https://drive.google.com/file/d/1FrameOneId/view',
+      'invalid-entry',
+    ].join('\n');
+    const results = normalizeCloudImageUrls(input);
+    expect(results).toHaveLength(2);
+    expect(results[0].resolvedUrl).toBe('https://lh3.googleusercontent.com/d/1FrameOneId');
+    expect(results[1].resolvedUrl).toBe('https://lh3.googleusercontent.com/d/1FrameTwoId');
+  });
+});
+
+describe('computeDiscountPercent & extractGoogleAppId', () => {
+  it('computes rounded discount percentages only for valid price reductions', () => {
+    expect(computeDiscountPercent(90000, 100000)).toBe(10);
+    expect(computeDiscountPercent(115000, 127850)).toBe(10);
+    expect(computeDiscountPercent(100000, 100000)).toBeNull();
+    expect(computeDiscountPercent(110000, 100000)).toBeNull();
+    expect(computeDiscountPercent(0, 100000)).toBeNull();
+    expect(computeDiscountPercent(90000, undefined)).toBeNull();
+  });
+
+  it('extracts numeric Google Cloud project number appId from OAuth Client ID', () => {
+    expect(extractGoogleAppId('262356809544-abc123def456.apps.googleusercontent.com')).toBe(
+      '262356809544',
+    );
+    expect(extractGoogleAppId('not-a-numeric-prefix.apps.googleusercontent.com')).toBeNull();
+    expect(extractGoogleAppId('')).toBeNull();
   });
 });
 

@@ -7,6 +7,84 @@ export function isSubscriptionActive(status: SubscriptionStatus | string): boole
   return status === 'active' || status === 'trialing';
 }
 
+export function canAccessOwnerEndpoint(role: string | undefined | null): boolean {
+  return role === 'owner';
+}
+
+export interface PriceUpdateResult {
+  priceEur: number;
+  previousPriceEur?: number;
+  showPriceDrop: boolean;
+}
+
+export function resolvePriceUpdate(
+  existingPrice: number,
+  existingData: Record<string, unknown>,
+  patch: { priceEur?: unknown; showPriceDrop?: unknown },
+): PriceUpdateResult {
+  const prevWasOffer = Boolean(existingData.showPriceDrop);
+  const prevOriginal =
+    typeof existingData.previousPriceEur === 'number' &&
+    Number.isFinite(existingData.previousPriceEur)
+      ? existingData.previousPriceEur
+      : undefined;
+
+  if (patch.priceEur !== undefined) {
+    const rawPrice = typeof patch.priceEur === 'number' ? patch.priceEur : Number.NaN;
+    const nextPrice =
+      Number.isFinite(rawPrice) && rawPrice >= 0 ? Math.round(rawPrice) : existingPrice;
+
+    if (nextPrice < existingPrice && patch.showPriceDrop === true) {
+      const referencePrev =
+        prevWasOffer && prevOriginal && prevOriginal > existingPrice
+          ? prevOriginal
+          : existingPrice;
+      return {
+        priceEur: nextPrice,
+        previousPriceEur: referencePrev,
+        showPriceDrop: true,
+      };
+    }
+
+    if (
+      nextPrice === existingPrice &&
+      patch.showPriceDrop === true &&
+      prevWasOffer &&
+      prevOriginal &&
+      prevOriginal > existingPrice
+    ) {
+      return {
+        priceEur: existingPrice,
+        previousPriceEur: prevOriginal,
+        showPriceDrop: true,
+      };
+    }
+
+    return {
+      priceEur: nextPrice,
+      previousPriceEur: undefined,
+      showPriceDrop: false,
+    };
+  }
+
+  if (patch.showPriceDrop === false) {
+    return {
+      priceEur: existingPrice,
+      previousPriceEur: undefined,
+      showPriceDrop: false,
+    };
+  }
+
+  const hasValidExistingPromo =
+    prevWasOffer && typeof prevOriginal === 'number' && prevOriginal > existingPrice;
+
+  return {
+    priceEur: existingPrice,
+    previousPriceEur: hasValidExistingPromo ? prevOriginal : undefined,
+    showPriceDrop: hasValidExistingPromo,
+  };
+}
+
 export interface SlotCheckResult {
   allowed: boolean;
   reason?: 'subscription_inactive' | 'slot_limit_reached';
@@ -71,7 +149,7 @@ export const publicRoutes = new Hono<{ Bindings: WorkerEnv; Variables: HonoVaria
 
 /**
  * GET /api/public/tenants/:slug
- * Returns tenant branding and active cars (or paused state if subscription is inactive).
+ * Returns tenant branding and public showroom cars (active, reserved, sold).
  */
 publicRoutes.get('/tenants/:slug', async (c) => {
   const slug = c.req.param('slug').trim().toLowerCase();
@@ -88,19 +166,28 @@ publicRoutes.get('/tenants/:slug', async (c) => {
       paused: true,
       tenant: serializeTenantPublic(tenant),
       cars: [],
+      totalTenantCars: 0,
     });
   }
 
-  const { results } = await c.env.DB.prepare(
-    "SELECT * FROM cars WHERE tenant_id = ? AND status = 'active' ORDER BY created_at DESC",
-  )
-    .bind(tenant.id)
-    .all<CarRow>();
+  const [totalRow, carsRes] = await Promise.all([
+    c.env.DB.prepare('SELECT COUNT(*) as totalCount FROM cars WHERE tenant_id = ?')
+      .bind(tenant.id)
+      .first<{ totalCount: number }>(),
+    c.env.DB.prepare(
+      `SELECT * FROM cars
+       WHERE tenant_id = ? AND status IN ('active', 'reserved', 'sold')
+       ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'reserved' THEN 1 WHEN 'sold' THEN 2 ELSE 3 END, created_at DESC`,
+    )
+      .bind(tenant.id)
+      .all<CarRow>(),
+  ]);
 
   return c.json({
     paused: false,
     tenant: serializeTenantPublic(tenant),
-    cars: results.map(serializeCarRow),
+    cars: carsRes.results.map(serializeCarRow),
+    totalTenantCars: totalRow?.totalCount ?? 0,
   });
 });
 
@@ -129,7 +216,7 @@ publicRoutes.get('/tenants/:slug/cars/:carId', async (c) => {
   }
 
   const carRow = await c.env.DB.prepare(
-    "SELECT * FROM cars WHERE tenant_id = ? AND (slug = ? OR id = ?) AND status = 'active'",
+    "SELECT * FROM cars WHERE tenant_id = ? AND (slug = ? OR id = ?) AND status IN ('active', 'reserved', 'sold')",
   )
     .bind(tenant.id, carSlug, carSlug)
     .first<CarRow>();
@@ -147,6 +234,17 @@ publicRoutes.get('/tenants/:slug/cars/:carId', async (c) => {
 
 export const dealerRoutes = new Hono<{ Bindings: WorkerEnv; Variables: HonoVariables }>();
 dealerRoutes.use('*', requireAuth);
+
+/**
+ * GET /api/dealer/config
+ * Exposes public client configuration (Google Picker API key & OAuth Client ID) for authenticated portal sessions.
+ */
+dealerRoutes.get('/config', (c) => {
+  return c.json({
+    googleApiKey: c.env.GOOGLE_API_KEY ?? '',
+    googleClientId: c.env.GOOGLE_CLIENT_ID ?? '',
+  });
+});
 
 /**
  * GET /api/dealer/cars
@@ -203,9 +301,20 @@ dealerRoutes.post('/cars', async (c) => {
     return c.json({ error: 'invalid_payload', message: 'Vehicle make and model are required.' }, 400);
   }
 
-  const desiredStatus = (
-    payload.status === 'sold' || payload.status === 'archived' ? payload.status : 'active'
-  ) as CarLifecycleStatus;
+  const isOwner = canAccessOwnerEndpoint(session.role);
+  if (payload.status === 'archived' && !isOwner) {
+    return c.json(
+      { error: 'forbidden', message: 'Customer profiles cannot archive vehicles.' },
+      403,
+    );
+  }
+
+  const desiredStatus: CarLifecycleStatus =
+    payload.status === 'sold' ||
+    payload.status === 'reserved' ||
+    (payload.status === 'archived' && isOwner)
+      ? payload.status
+      : 'active';
 
   const countRow = await c.env.DB.prepare(
     "SELECT COUNT(*) as activeCount FROM cars WHERE tenant_id = ? AND status = 'active'",
@@ -227,7 +336,7 @@ dealerRoutes.post('/cars', async (c) => {
         error: slotCheck.reason,
         message:
           slotCheck.reason === 'slot_limit_reached'
-            ? `Active slot limit reached (${slotCheck.activeSlots}/${slotCheck.maxSlots}). Archive or mark a car Sold, or upgrade your plan.`
+            ? `Active slot limit reached (${slotCheck.activeSlots}/${slotCheck.maxSlots}). Mark a car Sold/Reserved or upgrade your plan.`
             : 'Your subscription is not active. Please update billing to publish vehicles.',
         activeSlots: slotCheck.activeSlots,
         maxSlots: slotCheck.maxSlots,
@@ -243,7 +352,23 @@ dealerRoutes.post('/cars', async (c) => {
       : `${payload.make}-${payload.model}-${Date.now()}`;
   const slug = rawSlug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/(^-|-$)/g, '');
 
-  const dataJson = JSON.stringify({ ...payload, id: slug, status: desiredStatus });
+  const priceEur = Number(payload.priceEur ?? 0);
+  const cleanPayload: Record<string, unknown> = { ...payload, id: slug, status: desiredStatus };
+  const hasValidOffer =
+    payload.showPriceDrop === true &&
+    typeof payload.previousPriceEur === 'number' &&
+    Number.isFinite(payload.previousPriceEur) &&
+    payload.previousPriceEur > priceEur;
+
+  if (hasValidOffer) {
+    cleanPayload.showPriceDrop = true;
+    cleanPayload.previousPriceEur = Math.round(payload.previousPriceEur as number);
+  } else {
+    delete cleanPayload.showPriceDrop;
+    delete cleanPayload.previousPriceEur;
+  }
+
+  const dataJson = JSON.stringify(cleanPayload);
 
   await c.env.DB.prepare(
     `INSERT INTO cars (
@@ -260,7 +385,7 @@ dealerRoutes.post('/cars', async (c) => {
       String(payload.model),
       Number(payload.year ?? new Date().getFullYear()),
       typeof payload.trim === 'string' ? payload.trim : null,
-      Number(payload.priceEur ?? 0),
+      priceEur,
       Number(payload.mileageKm ?? 0),
       Number(payload.powerHp ?? 0),
       payload.weightKg ? Number(payload.weightKg) : null,
@@ -275,7 +400,7 @@ dealerRoutes.post('/cars', async (c) => {
 
 /**
  * PATCH /api/dealer/cars/:id
- * Supports Active / Sold / Archived status toggles with automatic slot enforcement.
+ * Supports Active / Reserved / Sold (/ Archived for owners) status toggles and price updates (with optional public Offer badge).
  */
 dealerRoutes.patch('/cars/:id', async (c) => {
   const session = c.get('session')!;
@@ -291,12 +416,23 @@ dealerRoutes.patch('/cars/:id', async (c) => {
   if (!tenant) return c.json({ error: 'tenant_not_found' }, 404);
   if (!existing || existing.status === 'deleted') return c.json({ error: 'car_not_found' }, 404);
 
-  const patch = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
-  const nextStatus = (
-    patch.status === 'active' || patch.status === 'sold' || patch.status === 'archived'
-      ? patch.status
-      : existing.status
-  ) as CarLifecycleStatus;
+  const isOwner = canAccessOwnerEndpoint(session.role);
+  const rawPatch = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+
+  if (rawPatch.status === 'archived' && !isOwner) {
+    return c.json(
+      { error: 'forbidden', message: 'Customer profiles cannot archive vehicles.' },
+      403,
+    );
+  }
+
+  const nextStatus: CarLifecycleStatus =
+    rawPatch.status === 'active' ||
+    rawPatch.status === 'reserved' ||
+    rawPatch.status === 'sold' ||
+    (rawPatch.status === 'archived' && isOwner)
+      ? rawPatch.status
+      : existing.status;
 
   if (nextStatus === 'active' && existing.status !== 'active') {
     const countRow = await c.env.DB.prepare(
@@ -326,11 +462,34 @@ dealerRoutes.patch('/cars/:id', async (c) => {
     }
   }
 
+  const existingData = JSON.parse(existing.data_json) as Record<string, unknown>;
+  const scopedPatch: Record<string, unknown> = isOwner
+    ? { ...rawPatch }
+    : {
+        ...(rawPatch.status !== undefined ? { status: nextStatus } : {}),
+        ...(rawPatch.priceEur !== undefined ? { priceEur: rawPatch.priceEur } : {}),
+        ...(rawPatch.showPriceDrop !== undefined ? { showPriceDrop: rawPatch.showPriceDrop } : {}),
+      };
+
+  const priceResult = resolvePriceUpdate(existing.price_eur, existingData, {
+    priceEur: scopedPatch.priceEur,
+    showPriceDrop: scopedPatch.showPriceDrop,
+  });
+
   const mergedData: Record<string, unknown> = {
-    ...(JSON.parse(existing.data_json) as Record<string, unknown>),
-    ...patch,
+    ...existingData,
+    ...scopedPatch,
     status: nextStatus,
+    priceEur: priceResult.priceEur,
   };
+
+  if (priceResult.showPriceDrop && priceResult.previousPriceEur !== undefined) {
+    mergedData.showPriceDrop = true;
+    mergedData.previousPriceEur = priceResult.previousPriceEur;
+  } else {
+    delete mergedData.showPriceDrop;
+    delete mergedData.previousPriceEur;
+  }
 
   await c.env.DB.prepare(
     `UPDATE cars SET
@@ -343,14 +502,21 @@ dealerRoutes.patch('/cars/:id', async (c) => {
   )
     .bind(
       nextStatus,
-      Number(mergedData.priceEur ?? existing.price_eur),
+      priceResult.priceEur,
       Number(mergedData.mileageKm ?? existing.mileage_km),
       JSON.stringify(mergedData),
       existing.id,
     )
     .run();
 
-  return c.json({ ok: true, id: existing.slug, status: nextStatus });
+  return c.json({
+    ok: true,
+    id: existing.slug,
+    status: nextStatus,
+    priceEur: priceResult.priceEur,
+    previousPriceEur: priceResult.previousPriceEur,
+    showPriceDrop: priceResult.showPriceDrop,
+  });
 });
 
 /**
@@ -377,10 +543,14 @@ dealerRoutes.delete('/cars/:id', async (c) => {
 });
 
 /**
- * PATCH /api/dealer/branding
+ * PATCH /api/dealer/branding (Owner only)
  */
 dealerRoutes.patch('/branding', async (c) => {
   const session = c.get('session')!;
+  if (!canAccessOwnerEndpoint(session.role)) {
+    return c.json({ error: 'forbidden', message: 'Owner role required.' }, 403);
+  }
+
   const body = await c.req
     .json<{
       name?: string;
@@ -446,11 +616,15 @@ dealerRoutes.patch('/branding', async (c) => {
 });
 
 /**
- * GET /api/dealer/users
+ * GET /api/dealer/users (Owner only)
  * Lists authorized dealer/customer login emails for the current tenant.
  */
 dealerRoutes.get('/users', async (c) => {
   const session = c.get('session')!;
+  if (!canAccessOwnerEndpoint(session.role)) {
+    return c.json({ error: 'forbidden', message: 'Owner role required.' }, 403);
+  }
+
   const { results } = await c.env.DB.prepare(
     'SELECT id, email, role, created_at FROM users WHERE tenant_id = ? ORDER BY created_at ASC',
   )
@@ -461,11 +635,15 @@ dealerRoutes.get('/users', async (c) => {
 });
 
 /**
- * POST /api/dealer/users
- * Adds an authorized login email (e.g. a customer or staff member) to the current tenant.
+ * POST /api/dealer/users (Owner only)
+ * Adds an authorized login email (defaults to 'customer' role unless 'owner' is explicitly selected).
  */
 dealerRoutes.post('/users', async (c) => {
   const session = c.get('session')!;
+  if (!canAccessOwnerEndpoint(session.role)) {
+    return c.json({ error: 'forbidden', message: 'Owner role required.' }, 403);
+  }
+
   const body = await c.req
     .json<{ email?: string; role?: string }>()
     .catch(() => ({ email: undefined, role: undefined }));
@@ -487,7 +665,7 @@ dealerRoutes.post('/users', async (c) => {
   }
 
   const id = crypto.randomUUID();
-  const role = body.role === 'owner' ? 'owner' : 'staff';
+  const role = body.role === 'owner' ? 'owner' : 'customer';
 
   await c.env.DB.prepare('INSERT INTO users (id, tenant_id, email, role) VALUES (?, ?, ?, ?)')
     .bind(id, session.tenantId, email, role)
@@ -497,11 +675,54 @@ dealerRoutes.post('/users', async (c) => {
 });
 
 /**
- * DELETE /api/dealer/users/:id
+ * PATCH /api/dealer/users/:id (Owner only)
+ * Updates a non-self user's role between 'customer' and 'owner'.
+ */
+dealerRoutes.patch('/users/:id', async (c) => {
+  const session = c.get('session')!;
+  if (!canAccessOwnerEndpoint(session.role)) {
+    return c.json({ error: 'forbidden', message: 'Owner role required.' }, 403);
+  }
+
+  const targetId = c.req.param('id');
+  if (targetId === session.sub) {
+    return c.json(
+      {
+        error: 'cannot_modify_self_role',
+        message: 'You cannot change your own active role.',
+      },
+      400,
+    );
+  }
+
+  const body = await c.req.json<{ role?: string }>().catch(() => ({ role: undefined }));
+  if (body.role !== 'owner' && body.role !== 'customer') {
+    return c.json({ error: 'invalid_role', message: 'Role must be owner or customer.' }, 400);
+  }
+
+  const result = await c.env.DB.prepare(
+    'UPDATE users SET role = ? WHERE id = ? AND tenant_id = ?',
+  )
+    .bind(body.role, targetId, session.tenantId)
+    .run();
+
+  if (!result.meta.changes) {
+    return c.json({ error: 'user_not_found' }, 404);
+  }
+
+  return c.json({ ok: true, id: targetId, role: body.role });
+});
+
+/**
+ * DELETE /api/dealer/users/:id (Owner only)
  * Removes an authorized login email from the current tenant (cannot remove current session user).
  */
 dealerRoutes.delete('/users/:id', async (c) => {
   const session = c.get('session')!;
+  if (!canAccessOwnerEndpoint(session.role)) {
+    return c.json({ error: 'forbidden', message: 'Owner role required.' }, 403);
+  }
+
   const targetId = c.req.param('id');
 
   if (targetId === session.sub) {

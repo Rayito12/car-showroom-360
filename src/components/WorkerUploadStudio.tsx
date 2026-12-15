@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import JSZip from 'jszip';
 import {
   AlertCircle,
@@ -13,11 +13,12 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { CarConfig, ExteriorHotspot, TenantBranding } from '../types/car';
+import { isOwnerRole, type CarConfig, type ExteriorHotspot } from '../types/car';
 import { useI18n } from '../i18n/I18nContext';
-import { normalizeCloudImageUrl } from '../utils/cloudImport';
+import { normalizeCloudImageUrl, normalizeCloudImageUrls } from '../utils/cloudImport';
+import { openGoogleDrivePicker } from '../utils/googleDrivePicker';
 import { processImageForShowroom, uploadBlobToR2 } from '../utils/imageProcessor';
-import { DealerSaaSPanel } from './DealerSaaSPanel';
+import { DealerSaaSPanel, type DealerSessionResponse } from './DealerSaaSPanel';
 
 type ChecklistCategoryId = 'exterior' | 'interior' | 'engine' | 'trunk' | 'wheel' | 'condition';
 
@@ -32,6 +33,7 @@ interface UploadedAsset {
 
 interface WorkerUploadStudioProps {
   onAddCar: (car: CarConfig) => void;
+  onInventoryChanged?: () => void;
   onExit: () => void;
 }
 
@@ -46,9 +48,10 @@ const CHECKLIST_ORDER: { id: ChecklistCategoryId; required: boolean; multiple?: 
 
 export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   onAddCar,
+  onInventoryChanged,
   onExit,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   // Vehicle metadata fields (including Car Color in EN & ES + swatch)
   const [make, setMake] = useState('Porsche');
@@ -78,21 +81,57 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const [showPickerHint, setShowPickerHint] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [processingCat, setProcessingCat] = useState<ChecklistCategoryId | null>(null);
-  const [cloudTenant, setCloudTenant] = useState<TenantBranding | null>(null);
+  const [pickingCat, setPickingCat] = useState<ChecklistCategoryId | null>(null);
+  const [authSession, setAuthSession] = useState<DealerSessionResponse | null>(null);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [googleConfig, setGoogleConfig] = useState<{ apiKey: string; clientId: string }>(() => ({
+    apiKey: import.meta.env.VITE_GOOGLE_API_KEY ?? '',
+    clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '',
+  }));
+
+  const cloudTenant = authSession?.tenant ?? null;
+  const isOwner = !authSession || isOwnerRole(authSession.user.role);
+  const hasGoogleCreds = Boolean(googleConfig.apiKey && googleConfig.clientId);
+
+  const handleAuthChange = useCallback((nextSession: DealerSessionResponse | null) => {
+    setAuthSession(nextSession);
+  }, []);
+
+  useEffect(() => {
+    if (!authSession) return;
+    let cancelled = false;
+    fetch('/api/dealer/config', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { googleApiKey?: string; googleClientId?: string } | null) => {
+        if (cancelled || !data) return;
+        setGoogleConfig((prev) => ({
+          apiKey: data.googleApiKey?.trim() || prev.apiKey,
+          clientId: data.googleClientId?.trim() || prev.clientId,
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authSession?.user.id]);
 
   const requiredCats = CHECKLIST_ORDER.filter((c) => c.required);
   const completedRequired = requiredCats.filter((c) => Boolean(assets[c.id])).length;
   const missingCount = requiredCats.length - completedRequired;
   const progressPct = Math.round((completedRequired / requiredCats.length) * 100);
 
-  const handleDeviceUpload = async (catId: ChecklistCategoryId, fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
+  const processUploadedFiles = async (
+    catId: ChecklistCategoryId,
+    files: File[],
+    source: 'device' | 'cloud',
+  ) => {
+    if (files.length === 0) return;
     setProcessingCat(catId);
     setCloudErrors((prev) => ({ ...prev, [catId]: undefined }));
 
     try {
-      const sortedFiles = Array.from(fileList).sort((a, b) => a.name.localeCompare(b.name));
+      const sortedFiles = [...files].sort((a, b) => a.name.localeCompare(b.name));
       const role = catId === 'exterior' ? 'exterior' : catId === 'interior' ? 'interior' : 'detail';
       const draftCarId = `${make}-${model}`.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
@@ -137,7 +176,7 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
       setAssets((prev) => ({
         ...prev,
         [catId]: {
-          source: 'device',
+          source,
           label,
           urls: desktopUrls,
           mobileUrls: mobileUrls.length > 0 ? mobileUrls : undefined,
@@ -155,8 +194,42 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
     }
   };
 
+  const handleDeviceUpload = async (catId: ChecklistCategoryId, fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    await processUploadedFiles(catId, Array.from(fileList), 'device');
+  };
+
   const handleCloudAttach = (catId: ChecklistCategoryId) => {
     const raw = (cloudInputs[catId] ?? '').trim();
+
+    if (catId === 'exterior') {
+      const normalizedList = normalizeCloudImageUrls(raw);
+      if (normalizedList.length === 0) {
+        setCloudErrors((prev) => ({
+          ...prev,
+          [catId]: 'Invalid URL. Paste Google Drive share link(s) or HTTPS image URL(s).',
+        }));
+        return;
+      }
+
+      const label =
+        normalizedList.length === 1
+          ? normalizedList[0].label
+          : `${normalizedList.length} Google Drive / Cloud frames`;
+
+      setAssets((prev) => ({
+        ...prev,
+        [catId]: {
+          source: 'cloud',
+          label,
+          urls: normalizedList.map((item) => item.resolvedUrl),
+        },
+      }));
+      setCloudInputs((prev) => ({ ...prev, [catId]: '' }));
+      setCloudErrors((prev) => ({ ...prev, [catId]: undefined }));
+      return;
+    }
+
     const normalized = normalizeCloudImageUrl(raw);
     if (!normalized) {
       setCloudErrors((prev) => ({
@@ -178,14 +251,36 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
     setCloudErrors((prev) => ({ ...prev, [catId]: undefined }));
   };
 
-  const handleGooglePickerClick = () => {
-    const apiKey = import.meta.env.VITE_GOOGLE_API_KEY;
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
-    if (!apiKey || !clientId) {
-      setShowPickerHint(true);
+  const handleGooglePickerClick = async (catId: ChecklistCategoryId) => {
+    if (!hasGoogleCreds) {
+      if (isOwner) {
+        setShowPickerHint(true);
+      }
       return;
     }
-    setShowPickerHint(true);
+
+    setShowPickerHint(false);
+    setPickingCat(catId);
+    setCloudErrors((prev) => ({ ...prev, [catId]: undefined }));
+
+    try {
+      const files = await openGoogleDrivePicker({
+        apiKey: googleConfig.apiKey,
+        clientId: googleConfig.clientId,
+        multiple: catId === 'exterior',
+        locale,
+      });
+      if (files.length > 0) {
+        await processUploadedFiles(catId, files, 'cloud');
+      }
+    } catch (err) {
+      setCloudErrors((prev) => ({
+        ...prev,
+        [catId]: err instanceof Error ? err.message : 'Unable to pick files from Google Drive.',
+      }));
+    } finally {
+      setPickingCat(null);
+    }
   };
 
   const buildCarConfig = (): CarConfig => {
@@ -341,8 +436,11 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
           setPublishError(err.message || 'Unable to publish vehicle (check active slot limit).');
           return;
         }
+        setRefreshTrigger((v) => v + 1);
+        onInventoryChanged?.();
       } catch {
-        // Fallback to local live preview
+        setPublishError('Unable to reach server to publish vehicle.');
+        return;
       }
     }
     onAddCar(newCar);
@@ -446,19 +544,21 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             />
           </div>
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={handleExportZip}
-              disabled={exporting || !assets.exterior}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:border-white/30 disabled:opacity-40 cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              {t.staff.exportZip}
-            </button>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={handleExportZip}
+                disabled={exporting || !assets.exterior}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:border-white/30 disabled:opacity-40 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {t.staff.exportZip}
+              </button>
+            )}
             <button
               type="button"
               onClick={handlePublishLive}
-              disabled={!assets.exterior || Boolean(processingCat)}
+              disabled={!assets.exterior || Boolean(processingCat) || Boolean(pickingCat)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#c8a24f] px-4 py-2 text-xs font-bold text-black shadow hover:bg-[#d4af37] disabled:opacity-40 cursor-pointer"
             >
               <PlusCircle className="h-4 w-4" />
@@ -468,8 +568,18 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
         </div>
       </div>
 
-      {/* Cloud Dealer Auth, Slot Meter, Active/Sold/Archived Inventory & White-Label Embeds */}
-      <DealerSaaSPanel onAuthChange={setCloudTenant} />
+      {/* Cloud Dealer Auth, Role-Scoped Inventory Controls & Owner Management */}
+      <DealerSaaSPanel
+        onAuthChange={handleAuthChange}
+        onInventoryChanged={onInventoryChanged}
+        refreshTrigger={refreshTrigger}
+      />
+
+      {pickingCat && (
+        <div className="rounded-2xl border border-sky-400/40 bg-sky-950/30 px-4 py-3 text-xs text-sky-200">
+          {t.staff.googlePickerDownloading}
+        </div>
+      )}
 
       {processingCat && (
         <div className="rounded-2xl border border-[#c8a24f]/40 bg-[#c8a24f]/10 px-4 py-3 text-xs text-[#f0d890]">
@@ -764,7 +874,7 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                   </div>
                 )}
 
-                {id === 'exterior' && (
+                {id === 'exterior' && isOwner && (
                   <div className="flex items-start gap-2 rounded-xl border border-white/10 bg-zinc-900/60 px-3 py-2 text-[11px] text-zinc-400">
                     <Terminal className="h-3.5 w-3.5 shrink-0 text-amber-400 mt-0.5" />
                     <code className="break-all text-zinc-300">{t.staff.videoCliTip}</code>
@@ -787,35 +897,56 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                     />
                   </label>
 
-                  <button
-                    type="button"
-                    onClick={handleGooglePickerClick}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-900/70 px-3 py-2 text-xs font-medium text-zinc-300 hover:border-sky-400/50 hover:text-white cursor-pointer transition"
-                  >
-                    <HardDrive className="h-3.5 w-3.5 text-sky-400" />
-                    {t.staff.googlePickerBtn}
-                  </button>
+                  {(hasGoogleCreds || isOwner) && (
+                    <button
+                      type="button"
+                      disabled={pickingCat === id}
+                      onClick={() => handleGooglePickerClick(id)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-900/70 px-3 py-2 text-xs font-medium text-zinc-300 hover:border-sky-400/50 hover:text-white disabled:opacity-50 cursor-pointer transition"
+                    >
+                      <HardDrive className="h-3.5 w-3.5 text-sky-400" />
+                      {t.staff.googlePickerBtn}
+                    </button>
+                  )}
                 </div>
 
                 {/* Direct Google Drive / Dropbox / Cloud URL Input */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-start gap-1.5">
                   <div className="relative flex-1">
-                    <Cloud className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-                    <input
-                      type="url"
-                      value={cloudInputs[id] ?? ''}
-                      onChange={(e) =>
-                        setCloudInputs((prev) => ({ ...prev, [id]: e.target.value }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleCloudAttach(id);
+                    <Cloud className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+                    {id === 'exterior' ? (
+                      <textarea
+                        rows={2}
+                        value={cloudInputs[id] ?? ''}
+                        onChange={(e) =>
+                          setCloudInputs((prev) => ({ ...prev, [id]: e.target.value }))
                         }
-                      }}
-                      placeholder={t.staff.cloudPlaceholder}
-                      className="w-full rounded-xl border border-white/10 bg-zinc-900/90 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
-                    />
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            handleCloudAttach(id);
+                          }
+                        }}
+                        placeholder={t.staff.cloudPlaceholder}
+                        className="w-full rounded-xl border border-white/10 bg-zinc-900/90 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+                      />
+                    ) : (
+                      <input
+                        type="url"
+                        value={cloudInputs[id] ?? ''}
+                        onChange={(e) =>
+                          setCloudInputs((prev) => ({ ...prev, [id]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleCloudAttach(id);
+                          }
+                        }}
+                        placeholder={t.staff.cloudPlaceholder}
+                        className="w-full rounded-xl border border-white/10 bg-zinc-900/90 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+                      />
+                    )}
                   </div>
                   <button
                     type="button"
@@ -827,6 +958,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                   </button>
                 </div>
 
+                {id === 'exterior' && (
+                  <p className="text-[11px] text-zinc-500">{t.staff.googlePickerMultiHint}</p>
+                )}
+
                 {err && <p className="text-[11px] text-rose-400">{err}</p>}
               </div>
             </div>
@@ -834,7 +969,7 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
         })}
       </div>
 
-      {showPickerHint && (
+      {showPickerHint && isOwner && !hasGoogleCreds && (
         <div className="rounded-2xl border border-sky-400/30 bg-sky-950/30 px-4 py-3 text-xs text-sky-200">
           {t.staff.googlePickerHint}
         </div>

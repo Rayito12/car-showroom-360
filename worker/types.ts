@@ -9,10 +9,12 @@ export interface WorkerEnv extends Omit<Env, 'MEDIA_BUCKET'> {
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   APP_BASE_URL?: string;
+  GOOGLE_API_KEY?: string;
+  GOOGLE_CLIENT_ID?: string;
 }
 
 export type SubscriptionStatus = 'active' | 'trialing' | 'past_due' | 'canceled' | 'paused';
-export type CarLifecycleStatus = 'active' | 'sold' | 'archived' | 'deleted';
+export type CarLifecycleStatus = 'active' | 'reserved' | 'sold' | 'archived' | 'deleted';
 
 export interface TenantRow {
   id: string;

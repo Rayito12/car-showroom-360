@@ -92,15 +92,40 @@ export interface TenantBranding {
   activeSlots?: number;
 }
 
+export type UserRole = 'owner' | 'customer' | 'staff';
+
+export function isOwnerRole(role?: string | null): boolean {
+  return role === 'owner';
+}
+
+export function computeDiscountPercent(
+  priceEur: number,
+  previousPriceEur?: number,
+): number | null {
+  if (
+    typeof previousPriceEur !== 'number' ||
+    !Number.isFinite(previousPriceEur) ||
+    !Number.isFinite(priceEur) ||
+    previousPriceEur <= priceEur ||
+    priceEur <= 0
+  ) {
+    return null;
+  }
+  const pct = Math.round(((previousPriceEur - priceEur) / previousPriceEur) * 100);
+  return pct > 0 ? pct : null;
+}
+
 export interface CarConfig {
   id: string;
   dbId?: string;
-  status?: 'active' | 'sold' | 'archived' | 'deleted';
+  status?: 'active' | 'reserved' | 'sold' | 'archived' | 'deleted';
   make: string;
   model: string;
   year: number;
   trim?: string;
   priceEur: number;
+  previousPriceEur?: number;
+  showPriceDrop?: boolean;
   mileageKm: number;
   powerHp: number;
   drivetrain?: LocalizedText;

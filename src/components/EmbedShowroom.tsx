@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Compass, ExternalLink, Images, Maximize, PauseCircle, Rotate3d } from 'lucide-react';
 import type { CarConfig, ExteriorHotspot, TenantBranding } from '../types/car';
-import { formatCurrencyEur, formatNumber, useI18n } from '../i18n/I18nContext';
+import { formatNumber, useI18n } from '../i18n/I18nContext';
 import { ExteriorSpinViewer } from './ExteriorSpinViewer';
 import { InteriorPanoramaViewer } from './InteriorPanoramaViewer';
 import { PhotoGalleryView } from './PhotoGalleryView';
 import { DetailInspectionModal } from './DetailInspectionModal';
+import { VehicleStatusPill } from './VehicleStatusBadge';
+import { VehiclePriceDisplay } from './VehiclePriceDisplay';
 
 interface EmbedShowroomProps {
   tenantSlug: string;
@@ -172,16 +174,20 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
             </span>
           )}
           <div className="min-w-0 border-l border-white/15 pl-3">
-            <h1 className="truncate text-sm sm:text-base font-medium text-white">
-              {car.year} {car.make} {car.model}
-            </h1>
-            <p className="text-[11px] text-zinc-400">
-              {formatNumber(car.mileageKm, locale)} km · {car.powerHp}{' '}
-              {locale === 'es-ES' ? 'CV' : 'HP'} ·{' '}
-              <span className="font-mono font-semibold" style={{ color: accent }}>
-                {formatCurrencyEur(car.priceEur, locale)}
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="truncate text-sm sm:text-base font-medium text-white">
+                {car.year} {car.make} {car.model}
+              </h1>
+              <VehicleStatusPill status={car.status} />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
+              <span>
+                {formatNumber(car.mileageKm, locale)} km · {car.powerHp}{' '}
+                {locale === 'es-ES' ? 'CV' : 'HP'}
               </span>
-            </p>
+              <span>·</span>
+              <VehiclePriceDisplay car={car} size="sm" />
+            </div>
           </div>
         </div>
 

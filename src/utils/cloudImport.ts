@@ -60,3 +60,26 @@ export function normalizeCloudImageUrl(rawUrl: string): NormalizedCloudAsset | n
     label: decodeURIComponent(fallbackName),
   };
 }
+
+/**
+ * Splits whitespace-, newline-, or comma-separated cloud URLs and returns all valid normalized assets.
+ */
+export function normalizeCloudImageUrls(rawInput: string): NormalizedCloudAsset[] {
+  const parts = rawInput
+    .split(/[\s,]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  const results: NormalizedCloudAsset[] = [];
+  const seen = new Set<string>();
+
+  for (const part of parts) {
+    const normalized = normalizeCloudImageUrl(part);
+    if (normalized && !seen.has(normalized.resolvedUrl)) {
+      seen.add(normalized.resolvedUrl);
+      results.push(normalized);
+    }
+  }
+
+  return results;
+}

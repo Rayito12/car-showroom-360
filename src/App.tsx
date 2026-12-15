@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, CarFront, Compass, Fuel, Gauge, Globe, Images, Lock, Zap } from 'lucide-react';
 import type { CarConfig, ExteriorHotspot } from './types/car';
-import { I18nProvider, formatCurrencyEur, formatNumber, useI18n } from './i18n/I18nContext';
+import { I18nProvider, formatNumber, useI18n } from './i18n/I18nContext';
 import { GarageSelector } from './components/GarageSelector';
 import { ExteriorSpinViewer } from './components/ExteriorSpinViewer';
 import { InteriorPanoramaViewer } from './components/InteriorPanoramaViewer';
@@ -9,6 +9,8 @@ import { PhotoGalleryView } from './components/PhotoGalleryView';
 import { EmbedShowroom } from './components/EmbedShowroom';
 import { DetailInspectionModal } from './components/DetailInspectionModal';
 import { WorkerUploadStudio } from './components/WorkerUploadStudio';
+import { VehicleStatusPill } from './components/VehicleStatusBadge';
+import { VehiclePriceDisplay } from './components/VehiclePriceDisplay';
 
 type AppScreen = 'garage' | 'showroom' | 'staff';
 
@@ -43,33 +45,62 @@ const ShowroomShell: React.FC = () => {
   const [activeHotspot, setActiveHotspot] = useState<ExteriorHotspot | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Load inventory dynamically from public/cars/index.json + public/cars/<id>/car.json
+  const refreshInventory = useCallback(async (isInitial = false): Promise<CarConfig[]> => {
+    let configs: CarConfig[] | null = null;
+
+    try {
+      const apiRes = await fetch('/api/public/tenants/madrid-ocasion-vo');
+      if (apiRes.ok) {
+        const data = (await apiRes.json()) as {
+          paused?: boolean;
+          cars?: CarConfig[];
+          totalTenantCars?: number;
+        };
+        if (typeof data.totalTenantCars === 'number' && data.totalTenantCars > 0) {
+          configs = data.cars ?? [];
+        }
+      }
+    } catch {
+      // Static-only fallback below
+    }
+
+    if (!configs) {
+      const indexRes = await fetch('/cars/index.json');
+      if (!indexRes.ok) throw new Error('Failed to load /cars/index.json');
+      const indexData = (await indexRes.json()) as { cars: string[] };
+
+      configs = await Promise.all(
+        indexData.cars.map(async (id) => {
+          const res = await fetch(`/cars/${id}/car.json`);
+          if (!res.ok) throw new Error(`Failed to load /cars/${id}/car.json`);
+          return (await res.json()) as CarConfig;
+        }),
+      );
+    }
+
+    setCars(configs);
+
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const queryCar = params?.get('car') ?? null;
+
+    setSelectedCarId((prevId) => {
+      if (prevId && configs.some((c) => c.id === prevId)) return prevId;
+      const initialCar = configs.find((c) => c.id === queryCar) ?? configs[0];
+      if (isInitial && initialCar) {
+        setCurrentFrame(initialCar.exterior.initialFrame ?? 1);
+      }
+      return initialCar?.id ?? '';
+    });
+
+    return configs;
+  }, []);
+
+  // Load inventory from D1 public tenant API with static fallback
   useEffect(() => {
     let cancelled = false;
-    async function loadInventory() {
+    async function loadInitial() {
       try {
-        const indexRes = await fetch('/cars/index.json');
-        if (!indexRes.ok) throw new Error('Failed to load /cars/index.json');
-        const indexData = (await indexRes.json()) as { cars: string[] };
-
-        const configs = await Promise.all(
-          indexData.cars.map(async (id) => {
-            const res = await fetch(`/cars/${id}/car.json`);
-            if (!res.ok) throw new Error(`Failed to load /cars/${id}/car.json`);
-            return (await res.json()) as CarConfig;
-          }),
-        );
-
-        if (cancelled) return;
-        setCars(configs);
-
-        const params = new URLSearchParams(window.location.search);
-        const queryCar = params.get('car');
-        const initialCar = configs.find((c) => c.id === queryCar) ?? configs[0];
-        if (initialCar) {
-          setSelectedCarId(initialCar.id);
-          setCurrentFrame(initialCar.exterior.initialFrame ?? 1);
-        }
+        await refreshInventory(true);
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Unable to load vehicle inventory');
@@ -79,11 +110,11 @@ const ShowroomShell: React.FC = () => {
       }
     }
 
-    loadInventory();
+    loadInitial();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshInventory]);
 
   // Reset scroll to top whenever switching views so top controls are always visible
   useEffect(() => {
@@ -124,8 +155,19 @@ const ShowroomShell: React.FC = () => {
     setScreen('showroom');
   };
 
-  const handleAddUploadedCar = (newCar: CarConfig) => {
-    setCars((prev) => [newCar, ...prev]);
+  const handleAddUploadedCar = async (newCar: CarConfig) => {
+    if (!newCar.isLocalUpload) {
+      try {
+        const refreshed = await refreshInventory(false);
+        if (!refreshed.some((c) => c.id === newCar.id)) {
+          setCars((prev) => [newCar, ...prev.filter((c) => c.id !== newCar.id)]);
+        }
+      } catch {
+        setCars((prev) => [newCar, ...prev.filter((c) => c.id !== newCar.id)]);
+      }
+    } else {
+      setCars((prev) => [newCar, ...prev.filter((c) => c.id !== newCar.id)]);
+    }
     setSelectedCarId(newCar.id);
     setScreen('garage');
     setToast(t.staff.publishedNotice);
@@ -245,9 +287,12 @@ const ShowroomShell: React.FC = () => {
                   {t.showroom.backToGarage}
                 </button>
                 <div>
-                  <h1 className="text-lg sm:text-2xl font-light tracking-[0.02em] text-white leading-tight">
-                    {activeCar.year} {activeCar.make} {activeCar.model}
-                  </h1>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h1 className="text-lg sm:text-2xl font-light tracking-[0.02em] text-white leading-tight">
+                      {activeCar.year} {activeCar.make} {activeCar.model}
+                    </h1>
+                    <VehicleStatusPill status={activeCar.status} />
+                  </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400 mt-1">
                     <span className="inline-flex items-center gap-1.5 text-zinc-200">
                       <span
@@ -277,10 +322,8 @@ const ShowroomShell: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center gap-4">
-                <span className="font-mono text-lg sm:text-xl font-light text-white">
-                  {formatCurrencyEur(activeCar.priceEur, locale)}
-                </span>
+              <div className="flex flex-wrap items-center gap-4">
+                <VehiclePriceDisplay car={activeCar} size="md" align="right" />
                 <div className="inline-flex rounded-full border border-[#c8a24f]/35 bg-black/80 p-1">
                   <button
                     type="button"
@@ -353,6 +396,9 @@ const ShowroomShell: React.FC = () => {
         {screen === 'staff' && (
           <WorkerUploadStudio
             onAddCar={handleAddUploadedCar}
+            onInventoryChanged={() => {
+              void refreshInventory(false);
+            }}
             onExit={() => setScreen('garage')}
           />
         )}

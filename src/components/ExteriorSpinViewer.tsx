@@ -18,6 +18,7 @@ import {
 import { getFrameUrl, type CarConfig, type ExteriorHotspot } from '../types/car';
 import { resolveHotspotPosition } from '../utils/hotspotInterpolation';
 import { useI18n } from '../i18n/I18nContext';
+import { VehicleStatusPill } from './VehicleStatusBadge';
 
 interface ExteriorSpinViewerProps {
   car: CarConfig;
@@ -388,11 +389,12 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
           </div>
         )}
 
-        {/* Top-Left HUD: Frame Counter & Progressive Preload Status */}
+        {/* Top-Left HUD: Frame Counter, Status Pill & Progressive Preload Status */}
         <div className="pointer-events-none absolute top-3.5 left-3.5 flex flex-wrap items-center gap-2">
           <span className="rounded-full border border-white/10 bg-zinc-950/80 px-3 py-1 font-mono text-xs text-zinc-200 backdrop-blur">
             {t.showroom.frameReadout(frame, frameCount)}
           </span>
+          <VehicleStatusPill status={car.status} />
           {!allLoaded && frameCount > 1 && (
             <span className="rounded-full border border-[#c8a24f]/40 bg-[#c8a24f]/15 px-3 py-1 text-xs text-[#f0d890] backdrop-blur">
               {t.showroom.loadingFrames(loadedCount, frameCount)}

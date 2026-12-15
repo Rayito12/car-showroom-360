@@ -7,7 +7,7 @@ import {
   verifyStripeSignature,
 } from '../lib/crypto';
 import { buildFrameAncestorsDirective } from '../middleware/security';
-import { evaluateSlotAllowance } from '../routes/cars';
+import { canAccessOwnerEndpoint, evaluateSlotAllowance, resolvePriceUpdate } from '../routes/cars';
 import { normalizeStripeStatus, resolveSlotsFromStripeObject } from '../routes/stripe';
 import { runWeeklyMediaCleanup } from '../lib/cleanup';
 
@@ -63,10 +63,17 @@ describe('Worker security primitives', () => {
     ]);
     expect(csp).toBe("frame-ancestors 'self' https://www.madridocasion.es https://madridocasion.es");
   });
+
+  it('restricts owner-only endpoints strictly to owner role', () => {
+    expect(canAccessOwnerEndpoint('owner')).toBe(true);
+    expect(canAccessOwnerEndpoint('customer')).toBe(false);
+    expect(canAccessOwnerEndpoint('staff')).toBe(false);
+    expect(canAccessOwnerEndpoint(null)).toBe(false);
+  });
 });
 
-describe('Subscription slot enforcement & weekly Free-plan R2 cleanup', () => {
-  it('enforces max_car_slots and subscription_status on active car publishing', () => {
+describe('Subscription slot enforcement, pricing rules & weekly Free-plan R2 cleanup', () => {
+  it('enforces max_car_slots and subscription_status on active car publishing while allowing reserved/sold', () => {
     expect(evaluateSlotAllowance('active', 9, 10, 'active', false).allowed).toBe(true);
     const full = evaluateSlotAllowance('active', 10, 10, 'active', false);
     expect(full.allowed).toBe(false);
@@ -76,8 +83,48 @@ describe('Subscription slot enforcement & weekly Free-plan R2 cleanup', () => {
     expect(paused.allowed).toBe(false);
     expect(paused.reason).toBe('subscription_inactive');
 
-    // Marking a car sold or archived is always allowed
+    // Marking a car reserved, sold, or archived is always allowed
+    expect(evaluateSlotAllowance('canceled', 10, 10, 'reserved', true).allowed).toBe(true);
     expect(evaluateSlotAllowance('canceled', 10, 10, 'sold', true).allowed).toBe(true);
+    expect(evaluateSlotAllowance('canceled', 10, 10, 'archived', true).allowed).toBe(true);
+  });
+
+  it('resolves public price drop offers vs silent price updates accurately', () => {
+    // 1. Price drop with showPriceDrop: true sets previousPriceEur and showPriceDrop
+    const offer1 = resolvePriceUpdate(127850, {}, { priceEur: 115000, showPriceDrop: true });
+    expect(offer1).toEqual({ priceEur: 115000, previousPriceEur: 127850, showPriceDrop: true });
+
+    // 2. Second consecutive drop with showPriceDrop: true preserves original higher price
+    const offer2 = resolvePriceUpdate(
+      115000,
+      { previousPriceEur: 127850, showPriceDrop: true },
+      { priceEur: 109000, showPriceDrop: true },
+    );
+    expect(offer2).toEqual({ priceEur: 109000, previousPriceEur: 127850, showPriceDrop: true });
+
+    // 3. Silent price drop clears any previous offer metadata
+    const silentDrop = resolvePriceUpdate(
+      115000,
+      { previousPriceEur: 127850, showPriceDrop: true },
+      { priceEur: 109000, showPriceDrop: false },
+    );
+    expect(silentDrop).toEqual({ priceEur: 109000, previousPriceEur: undefined, showPriceDrop: false });
+
+    // 4. Price increase clears previousPriceEur even if showPriceDrop is true
+    const increase = resolvePriceUpdate(
+      115000,
+      { previousPriceEur: 127850, showPriceDrop: true },
+      { priceEur: 132000, showPriceDrop: true },
+    );
+    expect(increase).toEqual({ priceEur: 132000, previousPriceEur: undefined, showPriceDrop: false });
+
+    // 5. Removing offer badge without changing price clears previousPriceEur
+    const clearBadge = resolvePriceUpdate(
+      115000,
+      { previousPriceEur: 127850, showPriceDrop: true },
+      { showPriceDrop: false },
+    );
+    expect(clearBadge).toEqual({ priceEur: 115000, previousPriceEur: undefined, showPriceDrop: false });
   });
 
   it('resolves max_car_slots and status from Stripe objects', () => {

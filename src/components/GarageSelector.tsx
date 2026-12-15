@@ -10,8 +10,10 @@ import {
   X,
 } from 'lucide-react';
 import type { CarConfig } from '../types/car';
-import { formatCurrencyEur, formatNumber, useI18n } from '../i18n/I18nContext';
+import { formatNumber, useI18n } from '../i18n/I18nContext';
 import { CarHeroVisual } from './CarHeroVisual';
+import { VehicleStatusPill } from './VehicleStatusBadge';
+import { VehiclePriceDisplay } from './VehiclePriceDisplay';
 
 interface GarageSelectorProps {
   cars: CarConfig[];
@@ -62,7 +64,15 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [viewMode, selectedIndex, cars, activeCar, specsOpen]);
 
-  if (!activeCar) return null;
+  if (!activeCar) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-24 text-center">
+        <div className="rounded-3xl border border-[#c8a24f]/25 bg-zinc-950/75 p-10 text-sm tracking-wide text-zinc-400">
+          {t.garage.emptyShowroom}
+        </div>
+      </div>
+    );
+  }
 
   const n = cars.length;
   const prevCar = cars[(selectedIndex - 1 + n) % n];
@@ -240,7 +250,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
               {/* Unobtrusive Museum Title & Primary Action Bar */}
               <div className="mt-7 flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-t border-[#c8a24f]/20 pt-6">
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2.5 text-[11px] uppercase tracking-[0.22em] text-zinc-400">
+                  <div className="flex flex-wrap items-center gap-2.5 text-[11px] uppercase tracking-[0.22em] text-zinc-400">
                     <span>{activeCar.year}</span>
                     <span>·</span>
                     <span>{activeCar.make}</span>
@@ -252,6 +262,7 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                       />
                       {localize(activeCar.color)}
                     </span>
+                    <VehicleStatusPill status={activeCar.status} />
                   </div>
                   <h2 className="text-2xl sm:text-3xl font-light tracking-[0.02em] text-white">
                     {activeCar.model}
@@ -259,9 +270,9 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="mr-2 font-mono text-lg sm:text-xl font-medium tracking-tight text-[#e5c97b]">
-                    {formatCurrencyEur(activeCar.priceEur, locale)}
-                  </span>
+                  <div className="mr-2">
+                    <VehiclePriceDisplay car={activeCar} size="md" align="right" />
+                  </div>
 
                   <button
                     type="button"
@@ -309,9 +320,12 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                   >
                     <div className="space-y-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] tracking-[0.18em] text-zinc-500">
-                          {car.year}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] tracking-[0.18em] text-zinc-500">
+                            {car.year}
+                          </span>
+                          <VehicleStatusPill status={car.status} />
+                        </div>
                         <span
                           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.14em] transition ${
                             isSelected
@@ -335,9 +349,9 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                             {car.model}
                           </h3>
                         </div>
-                        <span className="shrink-0 font-mono text-sm font-medium text-[#e5c97b]">
-                          {formatCurrencyEur(car.priceEur, locale)}
-                        </span>
+                        <div className="shrink-0">
+                          <VehiclePriceDisplay car={car} size="sm" align="right" />
+                        </div>
                       </div>
 
                       {/* Subtle Color & Power Line */}
@@ -385,11 +399,14 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
           <aside className="gt-stage-fade w-full lg:w-[340px] shrink-0 rounded-3xl border border-[#c8a24f]/30 bg-black/90 p-6 backdrop-blur-2xl flex flex-col justify-between gap-6">
             <div className="space-y-5">
               <div className="flex items-start justify-between gap-3 border-b border-[#c8a24f]/20 pb-4">
-                <div>
-                  <p className="text-[10px] uppercase tracking-[0.24em] text-[#c8a24f]">
-                    {t.garage.specsTitle}
-                  </p>
-                  <h3 className="mt-1 text-lg font-light tracking-wide text-white">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-[10px] uppercase tracking-[0.24em] text-[#c8a24f]">
+                      {t.garage.specsTitle}
+                    </p>
+                    <VehicleStatusPill status={activeCar.status} />
+                  </div>
+                  <h3 className="text-lg font-light tracking-wide text-white">
                     {activeCar.make} {activeCar.model}
                   </h3>
                   {activeCar.trim && (
@@ -474,11 +491,9 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
             </div>
 
             <div className="space-y-3 border-t border-[#c8a24f]/20 pt-4">
-              <div className="flex items-baseline justify-between">
+              <div className="flex items-baseline justify-between gap-3">
                 <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500">EUR</span>
-                <span className="font-mono text-2xl font-medium text-[#e5c97b]">
-                  {formatCurrencyEur(activeCar.priceEur, locale)}
-                </span>
+                <VehiclePriceDisplay car={activeCar} size="lg" align="right" showSavings />
               </div>
               <button
                 type="button"
