@@ -9,6 +9,8 @@ import {
   Palette,
   ShieldCheck,
   Trash2,
+  UserPlus,
+  Users,
 } from 'lucide-react';
 import type { CarConfig, TenantBranding } from '../types/car';
 
@@ -24,6 +26,8 @@ interface DealerSessionResponse {
 export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({ onAuthChange }) => {
   const [session, setSession] = useState<DealerSessionResponse | null>(null);
   const [cars, setCars] = useState<CarConfig[]>([]);
+  const [teamUsers, setTeamUsers] = useState<Array<{ id: string; email: string; role: string }>>([]);
+  const [newMemberEmail, setNewMemberEmail] = useState('');
   const [email, setEmail] = useState('');
   const [authMsg, setAuthMsg] = useState<string | null>(null);
   const [sendingLink, setSendingLink] = useState(false);
@@ -55,11 +59,20 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({ onAuthChange }
       setCtaUrl(meData.tenant.ctaUrl || '');
       setDomainsInput((meData.tenant.allowedDomains ?? []).join(', '));
 
-      const carsRes = await fetch('/api/dealer/cars', { credentials: 'include' });
+      const [carsRes, usersRes] = await Promise.all([
+        fetch('/api/dealer/cars', { credentials: 'include' }),
+        fetch('/api/dealer/users', { credentials: 'include' }),
+      ]);
       if (carsRes.ok) {
         const carsData = (await carsRes.json()) as { cars: CarConfig[] };
         setCars(carsData.cars);
         if (carsData.cars[0]?.id) setEmbedCarSlug(carsData.cars[0].id);
+      }
+      if (usersRes.ok) {
+        const usersData = (await usersRes.json()) as {
+          users: Array<{ id: string; email: string; role: string }>;
+        };
+        setTeamUsers(usersData.users);
       }
     } catch {
       // Static-only local dev fallback
@@ -147,6 +160,40 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({ onAuthChange }
     }
   };
 
+  const handleAddUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusNotice(null);
+    const res = await fetch('/api/dealer/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ email: newMemberEmail }),
+    });
+    const data = (await res.json()) as { message?: string; email?: string };
+    if (!res.ok) {
+      setStatusNotice(data.message || 'Could not authorize email.');
+      return;
+    }
+    setNewMemberEmail('');
+    setStatusNotice(`Authorized ${data.email} to sign in.`);
+    await loadDealerState();
+  };
+
+  const handleRemoveUser = async (id: string) => {
+    setStatusNotice(null);
+    const res = await fetch(`/api/dealer/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    const data = (await res.json()) as { message?: string };
+    if (!res.ok) {
+      setStatusNotice(data.message || 'Unable to remove login email.');
+      return;
+    }
+    setStatusNotice('Login email removed.');
+    await loadDealerState();
+  };
+
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://car-showroom-360.fl400.workers.dev';
   const tenantSlug = session?.tenant.slug || 'madrid-ocasion-vo';
   const iframeSnippet = `<iframe src="${origin}/embed/${tenantSlug}/${embedCarSlug}" style="width:100%;height:620px;border:0;border-radius:16px;" allow="fullscreen; gyroscope; accelerometer" allowfullscreen loading="lazy"></iframe>`;
@@ -198,7 +245,7 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({ onAuthChange }
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="dealer@madridocasion.es"
+                placeholder="lucapc94@gmail.com"
                 className="w-full rounded-full border border-white/15 bg-black py-2 pl-9 pr-4 text-xs text-white placeholder:text-zinc-500 focus:border-[#c8a24f] focus:outline-none"
               />
             </div>
@@ -258,6 +305,63 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({ onAuthChange }
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* Authorized Login Emails (Team & Customer) */}
+        {session && (
+          <div className="border-t border-white/10 pt-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-300">
+                <Users className="h-3.5 w-3.5 text-[#c8a24f]" />
+                Authorized Login Emails (Team &amp; Customer)
+              </div>
+              <span className="text-[11px] text-zinc-500">
+                Tip: Until a custom domain is verified in Resend, magic links only deliver to your Resend signup email (lucapc94@gmail.com).
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {teamUsers.map((u) => (
+                <div
+                  key={u.id}
+                  className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/80 px-3 py-1 text-xs text-zinc-200"
+                >
+                  <span>{u.email}</span>
+                  <span className="text-[10px] uppercase tracking-wider text-[#c8a24f]">
+                    {u.role}
+                  </span>
+                  {u.id !== session.user.id && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveUser(u.id)}
+                      title="Remove authorized email"
+                      className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <form onSubmit={handleAddUser} className="flex flex-wrap items-center gap-2">
+              <input
+                type="email"
+                required
+                value={newMemberEmail}
+                onChange={(e) => setNewMemberEmail(e.target.value)}
+                placeholder="customer@dealership.es"
+                className="flex-1 min-w-[220px] rounded-full border border-white/15 bg-black px-3.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-[#c8a24f] focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#c8a24f]/50 bg-[#c8a24f]/15 px-3.5 py-1.5 text-xs font-semibold text-[#e5c97b] hover:bg-[#c8a24f] hover:text-black transition cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Add Email
+              </button>
+            </form>
           </div>
         )}
 

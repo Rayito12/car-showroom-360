@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import type { CarLifecycleStatus, CarRow, HonoVariables, SubscriptionStatus, TenantRow, WorkerEnv } from '../types';
+import type { CarLifecycleStatus, CarRow, HonoVariables, SubscriptionStatus, TenantRow, UserRow, WorkerEnv } from '../types';
 import { requireAuth } from './auth';
 import { sanitizeAllowedDomains } from '../middleware/security';
 
@@ -443,4 +443,80 @@ dealerRoutes.patch('/branding', async (c) => {
       allowedDomains: safeDomains,
     },
   });
+});
+
+/**
+ * GET /api/dealer/users
+ * Lists authorized dealer/customer login emails for the current tenant.
+ */
+dealerRoutes.get('/users', async (c) => {
+  const session = c.get('session')!;
+  const { results } = await c.env.DB.prepare(
+    'SELECT id, email, role, created_at FROM users WHERE tenant_id = ? ORDER BY created_at ASC',
+  )
+    .bind(session.tenantId)
+    .all<Pick<UserRow, 'id' | 'email' | 'role' | 'created_at'>>();
+
+  return c.json({ users: results });
+});
+
+/**
+ * POST /api/dealer/users
+ * Adds an authorized login email (e.g. a customer or staff member) to the current tenant.
+ */
+dealerRoutes.post('/users', async (c) => {
+  const session = c.get('session')!;
+  const body = await c.req
+    .json<{ email?: string; role?: string }>()
+    .catch(() => ({ email: undefined, role: undefined }));
+
+  const email = body.email?.trim().toLowerCase() ?? '';
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return c.json({ error: 'invalid_email', message: 'Please provide a valid email address.' }, 400);
+  }
+
+  const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?')
+    .bind(email)
+    .first<{ id: string }>();
+
+  if (existing) {
+    return c.json(
+      { error: 'email_already_exists', message: 'This email is already registered.' },
+      409,
+    );
+  }
+
+  const id = crypto.randomUUID();
+  const role = body.role === 'owner' ? 'owner' : 'staff';
+
+  await c.env.DB.prepare('INSERT INTO users (id, tenant_id, email, role) VALUES (?, ?, ?, ?)')
+    .bind(id, session.tenantId, email, role)
+    .run();
+
+  return c.json({ ok: true, id, email, role }, 201);
+});
+
+/**
+ * DELETE /api/dealer/users/:id
+ * Removes an authorized login email from the current tenant (cannot remove current session user).
+ */
+dealerRoutes.delete('/users/:id', async (c) => {
+  const session = c.get('session')!;
+  const targetId = c.req.param('id');
+
+  if (targetId === session.sub) {
+    return c.json(
+      {
+        error: 'cannot_remove_self',
+        message: 'You cannot remove your own active login email.',
+      },
+      400,
+    );
+  }
+
+  await c.env.DB.prepare('DELETE FROM users WHERE id = ? AND tenant_id = ?')
+    .bind(targetId, session.tenantId)
+    .run();
+
+  return c.json({ ok: true });
 });
