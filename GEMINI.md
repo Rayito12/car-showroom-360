@@ -7,6 +7,9 @@
 - **Garage Selector:** Support both **Gran Turismo 3-Car Wheel Mode** (previous, selected center, next visible simultaneously) and **Grid Mode** (selecting a car highlights it with a crisp metallic gold border and subtle elevation — **do not** add synthetic headlight flare/beam overlays). Always render the vehicle's **real uploaded exterior image** (`heroFrame`) on both Wheel and Grid.
 - **Contextual Technical Specs:** Keep the initial Garage view clutter-free; display technical specs (**Power**, **Drivetrain**, **Weight**, **Color with swatch**, Mileage, Fuel, Gearbox, Location) in the contextual side-pane when a vehicle is selected or toggled.
 - **Worker Upload Checklist:** Enforce category-by-category photo checklist (Exterior 360°, Interior 360°, Engine Bay, Trunk, Wheels & Brakes, optional Condition Note) with both **Upload from Device** and **Google Drive / Cloud URL** import.
+- **Customer vs Owner Roles:** `customer` profiles may only add/delete vehicles, toggle `Available`/`Reserved`/`Sold`, and update prices (public Offer vs silent update); `owner` alone manages users, branding, and ZIP/CLI tools.
+- **No Embed Snippets Menu:** Keep White-Label Embed Snippets removed from `DealerSaaSPanel`.
+- **Google Drive Picker Config:** Serve `GOOGLE_API_KEY` and `GOOGLE_CLIENT_ID` via authenticated `/api/dealer/config` (never show `.env` setup hints to customers).
 
 ## Visual & Motion Guidelines (Madrid Ocasión VO Studio Aesthetic)
 - **Brand Palette (`madridocasion.es`):** Pure black (`#000000`) canvas and dark neutral surfaces (`#050506`, `bg-zinc-950`) with metallic gold (`#c8a24f` / `#d4af37`) primary CTAs, borders, and active indicators, and crisp white (`#ffffff`) typography so each car's paint color pops.
