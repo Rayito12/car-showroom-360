@@ -24,3 +24,5 @@
 - Live URL: `https://car-showroom-360.fl400.workers.dev`
 - Always deploy via `CLOUDFLARE_API_TOKEN="$CF_WORKERS_TOKEN" npx --yes wrangler deploy` reusing Worker name `car-showroom-360` with `"keep_vars": true` in `wrangler.jsonc`.
 - Verify `npm test && npm run build` passes before pushing or deploying.
+- **Cloudflare Workers Free Plan & R2 Cron:** Keep weekly R2 cleanup (`0 3 * * SUN`) using single-call batch `bucket.delete(keys)` (max 15 cars/run) to stay within the 50-subrequest Free plan limit.
+- **Pre-Launch Email Guardrail:** Keep `info@madridocasion.es` removed from D1 `users` until explicit market launch approval.
