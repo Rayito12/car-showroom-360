@@ -1230,26 +1230,26 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
               <span className="text-[11px] text-zinc-500">{t.dealer.resendTip}</span>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
               {teamUsers.map((u) => {
                 const userIsOwner = isOwnerRole(u.role);
                 const isBusy = busyUserIds.has(u.id);
                 return (
                   <div
                     key={u.id}
-                    className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/80 px-3 py-1 text-xs text-zinc-200"
+                    className="flex flex-wrap items-center gap-x-2 gap-y-1.5 max-w-full rounded-2xl sm:rounded-full border border-white/15 bg-black/80 px-3 py-1.5 text-xs text-zinc-200"
                   >
-                    <span>{u.email}</span>
-                    <span className="text-[10px] uppercase tracking-wider text-[#c8a24f]">
+                    <span className="break-all sm:break-normal">{u.email}</span>
+                    <span className="text-[10px] uppercase tracking-wider text-[#c8a24f] whitespace-nowrap">
                       {userIsOwner ? t.dealer.roleOwner : t.dealer.roleCustomer}
                     </span>
                     {u.id !== session.user.id && (
-                      <>
+                      <div className="inline-flex items-center gap-1.5 ml-auto sm:ml-0">
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleToggleUserRole(u.id, u.role)}
-                          className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-zinc-400 hover:border-[#c8a24f]/50 hover:text-white disabled:opacity-50 cursor-pointer"
+                          className="rounded-full border border-white/10 px-2.5 py-0.5 text-[10px] text-zinc-400 hover:border-[#c8a24f]/50 hover:text-white disabled:opacity-50 cursor-pointer whitespace-nowrap"
                         >
                           {userIsOwner ? t.dealer.switchRoleToCustomer : t.dealer.switchRoleToOwner}
                         </button>
@@ -1258,32 +1258,32 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                           disabled={isBusy}
                           onClick={() => handleRemoveUser(u.id)}
                           title={t.dealer.deleteBtn}
-                          className="text-zinc-500 hover:text-rose-400 disabled:opacity-50 cursor-pointer"
+                          className="p-0.5 text-zinc-500 hover:text-rose-400 disabled:opacity-50 cursor-pointer"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
-                      </>
+                      </div>
                     )}
                   </div>
                 );
               })}
             </div>
 
-            <form onSubmit={handleAddUser} className="flex flex-wrap items-center gap-2">
+            <form onSubmit={handleAddUser} className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
               <input
                 type="email"
                 required
                 value={newMemberEmail}
                 onChange={(e) => setNewMemberEmail(e.target.value)}
                 placeholder={t.dealer.addEmailPlaceholder}
-                className="flex-1 min-w-[200px] rounded-full border border-white/15 bg-black px-3.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-[#c8a24f] focus:outline-none"
+                className="w-full min-w-0 sm:flex-1 sm:min-w-[200px] rounded-full border border-white/15 bg-black px-3.5 py-2 sm:py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-[#c8a24f] focus:outline-none"
               />
               <select
                 value={newMemberRole}
                 onChange={(e) =>
                   setNewMemberRole(e.target.value === 'owner' ? 'owner' : 'customer')
                 }
-                className="rounded-full border border-white/15 bg-black px-3 py-1.5 text-xs text-zinc-200 focus:border-[#c8a24f] focus:outline-none"
+                className="w-full min-w-0 max-w-full sm:w-auto truncate rounded-full border border-white/15 bg-black px-3 py-2 sm:py-1.5 text-xs text-zinc-200 focus:border-[#c8a24f] focus:outline-none"
               >
                 <option value="customer">{t.dealer.roleOptionCustomer}</option>
                 <option value="owner">{t.dealer.roleOptionOwner}</option>
@@ -1291,7 +1291,7 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
               <button
                 type="submit"
                 disabled={addingUser}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#c8a24f]/50 bg-[#c8a24f]/15 px-3.5 py-1.5 text-xs font-semibold text-[#e5c97b] hover:bg-[#c8a24f] hover:text-black transition disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[#c8a24f]/50 bg-[#c8a24f]/15 px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-[#e5c97b] hover:bg-[#c8a24f] hover:text-black transition disabled:opacity-50 cursor-pointer whitespace-nowrap"
               >
                 <UserPlus className="h-3.5 w-3.5" />
                 {t.dealer.addEmailBtn}
