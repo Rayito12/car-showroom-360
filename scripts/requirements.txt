@@ -1,3 +1,5 @@
-opencv-python-headless>=4.10.0
-Pillow>=10.4.0
-numpy>=1.26.0
+# Python dependencies for scripts/process_car_video.py and scripts/generate_demo_assets.py
+# Optional system fallback: ffmpeg on PATH
+opencv-python-headless>=4.10.0.84,<5.0.0
+Pillow>=10.4.0,<14.0.0
+numpy>=1.26.4,<3.0.0

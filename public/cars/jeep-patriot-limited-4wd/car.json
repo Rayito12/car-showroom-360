@@ -190,8 +190,8 @@
     "hotspots": [
       {
         "id": "int-odometer",
-        "yaw": -0.3,
-        "pitch": 0.05,
+        "yaw": -1.02,
+        "pitch": 0.53,
         "title": {
           "en": "Digital Odometer (232,972 km)",
           "es-ES": "Cuentakilómetros Digital (232.972 km)"
@@ -203,8 +203,8 @@
       },
       {
         "id": "int-infotainment",
-        "yaw": 0.16,
-        "pitch": -0.08,
+        "yaw": 0.23,
+        "pitch": 0.22,
         "title": {
           "en": "Center Console & 4WD Lock",
           "es-ES": "Consola Central y Bloqueo 4WD"
@@ -214,6 +214,13 @@
           "es-ES": "Consola central plateada con radio CD/MP3, climatización manual y cambio manual de 6 velocidades con tracción 4WD."
         }
       }
-    ]
+    ],
+    "bounds": {
+      "minYaw": -0.95,
+      "maxYaw": 0.95,
+      "minPitch": -0.35,
+      "maxPitch": 0.35,
+      "maxFov": 68
+    }
   }
 }

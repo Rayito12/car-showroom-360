@@ -247,8 +247,8 @@
     "hotspots": [
       {
         "id": "int-odometer",
-        "yaw": -0.28,
-        "pitch": 0.05,
+        "yaw": -0.8,
+        "pitch": 0.63,
         "title": {
           "en": "Audi Virtual Cockpit & Performance Wheel",
           "es-ES": "Audi Virtual Cockpit y Volante Performance"
@@ -260,8 +260,8 @@
       },
       {
         "id": "int-console",
-        "yaw": 0.18,
-        "pitch": -0.18,
+        "yaw": 0.66,
+        "pitch": -0.25,
         "title": {
           "en": "Gloss Carbon Console & MMI Touch",
           "es-ES": "Consola en Carbono y MMI Touch"
@@ -273,8 +273,8 @@
       },
       {
         "id": "int-seats",
-        "yaw": 0.45,
-        "pitch": -0.15,
+        "yaw": 0.0,
+        "pitch": -1.01,
         "title": {
           "en": "R8 Sport Nappa Leather Seats",
           "es-ES": "Asientos Deportivos R8 en Cuero Nappa"
@@ -284,6 +284,13 @@
           "es-ES": "Asientos deportivos R8 eléctricos y calefactados en cuero Nappa negro con pespunte en rombo y costuras rojas en contraste."
         }
       }
-    ]
+    ],
+    "bounds": {
+      "minYaw": -0.95,
+      "maxYaw": 0.95,
+      "minPitch": -0.35,
+      "maxPitch": 0.35,
+      "maxFov": 68
+    }
   }
 }

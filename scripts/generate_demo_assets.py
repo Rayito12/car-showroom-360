@@ -18,22 +18,30 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import shutil
+import re
+import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
-import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+try:
+    import numpy as np  # type: ignore[import-not-found]
+except ImportError:
+    np = None  # type: ignore[assignment]
 
 WIDTH = 1280
 HEIGHT = 720
 NUM_FRAMES = 48
+CAR_ID_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9_-]{0,126}[a-z0-9])?$")
 
 Vec3 = Tuple[float, float, float]
 
 
 def project_3d(pt: Vec3, angle_rad: float, w: int = WIDTH, h: int = HEIGHT) -> Tuple[float, float, float]:
     """Project a 3D car-local coordinate onto the 2D studio image plane."""
+    if w <= 0 or h <= 0:
+        raise ValueError(f"Projection dimensions must be positive (got {w}x{h}).")
     x, y, z = pt
     ca, sa = math.cos(angle_rad), math.sin(angle_rad)
     rx = x * ca - z * sa
@@ -42,7 +50,7 @@ def project_3d(pt: Vec3, angle_rad: float, w: int = WIDTH, h: int = HEIGHT) -> T
     # Slight elevated studio camera pitch (~14 deg)
     cp, sp = math.cos(0.24), math.sin(0.24)
     ry = y * cp - rz * sp
-    depth = rz * cp + y * sp + 6.15
+    depth = max(0.1, rz * cp + y * sp + 6.15)
 
     scale = (min(w, h) * 0.96) / depth
     sx = w * 0.5 + rx * scale
@@ -60,6 +68,21 @@ def shade_color(rgb: Tuple[int, int, int], factor: float) -> Tuple[int, int, int
 
 def make_studio_background(accent_rgb: Tuple[int, int, int]) -> Image.Image:
     """Create a smooth radial dark luxury studio backdrop."""
+    if np is None:
+        grad = Image.radial_gradient("L")
+        try:
+            scaled = grad.resize((WIDTH, HEIGHT), Image.Resampling.BICUBIC)
+            try:
+                inverted = ImageOps.invert(scaled)
+                try:
+                    spot_rgb = ImageOps.colorize(inverted, black=(10, 13, 19), white=(44, 55, 75))
+                    return spot_rgb
+                finally:
+                    inverted.close()
+            finally:
+                scaled.close()
+        finally:
+            grad.close()
     yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
     nx = (xx - WIDTH * 0.5) / (WIDTH * 0.55)
     ny = (yy - HEIGHT * 0.34) / (HEIGHT * 0.58)
@@ -75,7 +98,7 @@ def make_studio_background(accent_rgb: Tuple[int, int, int]) -> Image.Image:
     b = 19 + spot * 56 + floor_spot * (accent_rgb[2] * 0.08)
 
     arr = np.stack([np.clip(r, 0, 255), np.clip(g, 0, 255), np.clip(b, 0, 255)], axis=-1).astype(np.uint8)
-    return Image.fromarray(arr, mode="RGB")
+    return Image.fromarray(arr)
 
 
 def build_vehicle_mesh(
@@ -241,38 +264,56 @@ def render_frame(
     angle_rad: float,
 ) -> Image.Image:
     img = bg.copy()
+    if img.mode != "RGB":
+        converted = img.convert("RGB")
+        img.close()
+        img = converted
     draw = ImageDraw.Draw(img, "RGBA")
 
     # Studio turntable rings
     for radius, alpha, width in ((2.85, 70, 2), (2.45, 35, 1)):
         pts = [project_3d((math.cos(i / 64 * math.tau) * radius, 0.0, math.sin(i / 64 * math.tau) * radius), angle_rad)[:2] for i in range(64)]
-        draw.polygon(pts, outline=(accent_rgb[0], accent_rgb[1], accent_rgb[2], alpha), width=width)
+        if len(pts) >= 3:
+            draw.polygon(pts, outline=(accent_rgb[0], accent_rgb[1], accent_rgb[2], alpha), width=width)
 
     # Soft ground contact shadow
     shadow_layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
-    sdraw = ImageDraw.Draw(shadow_layer)
-    sh_pts = [project_3d((math.cos(i / 36 * math.tau) * 2.25, 0.01, math.sin(i / 36 * math.tau) * 1.12), angle_rad)[:2] for i in range(36)]
-    sdraw.polygon(sh_pts, fill=(0, 0, 0, 155))
-    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=18))
-    img.paste(shadow_layer, (0, 0), shadow_layer)
+    blurred_shadow: Optional[Image.Image] = None
+    try:
+        sdraw = ImageDraw.Draw(shadow_layer)
+        sh_pts = [project_3d((math.cos(i / 36 * math.tau) * 2.25, 0.01, math.sin(i / 36 * math.tau) * 1.12), angle_rad)[:2] for i in range(36)]
+        if len(sh_pts) >= 3:
+            sdraw.polygon(sh_pts, fill=(0, 0, 0, 155))
+        blurred_shadow = shadow_layer.filter(ImageFilter.GaussianBlur(radius=18))
+        img.paste(blurred_shadow, (0, 0), blurred_shadow)
+    finally:
+        if blurred_shadow is not None:
+            blurred_shadow.close()
+        shadow_layer.close()
+
     draw = ImageDraw.Draw(img, "RGBA")
 
     # Sort faces back-to-front (painter's algorithm)
     projected = []
     for pts3d, fill, stroke in faces:
+        if not pts3d:
+            continue
         p = [project_3d(pt, angle_rad) for pt in pts3d]
         avg_z = sum(pt[2] for pt in p) / len(p)
         projected.append((avg_z, [(pt[0], pt[1]) for pt in p], fill, stroke))
 
     projected.sort(key=lambda item: item[0], reverse=True)
     for _, pts2d, fill, stroke in projected:
-        draw.polygon(pts2d, fill=fill, outline=stroke)
+        if len(pts2d) >= 3:
+            draw.polygon(pts2d, fill=fill, outline=stroke)
 
     return img
 
 
 def compute_keyframes(pos: Vec3, num_frames: int = NUM_FRAMES) -> Dict[str, List[float]]:
     """Compute exact 2D percentage keyframes for visible frames."""
+    if num_frames < 1:
+        raise ValueError(f"num_frames must be >= 1 (got {num_frames}).")
     keyframes: Dict[str, List[float]] = {}
     for idx in range(num_frames):
         frame_num = idx + 1
@@ -288,35 +329,117 @@ def compute_keyframes(pos: Vec3, num_frames: int = NUM_FRAMES) -> Dict[str, List
     return keyframes
 
 
+def _to_rgb_opaque(img: Image.Image, bg_rgb: Tuple[int, int, int] = (10, 13, 19)) -> Image.Image:
+    """Safely flatten RGBA/LA/transparent images onto a dark studio backdrop for JPEG output."""
+    if img.mode == "RGB":
+        return img.copy()
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        try:
+            bg = Image.new("RGBA", rgba.size, (*bg_rgb, 255))
+            try:
+                composited = Image.alpha_composite(bg, rgba)
+                try:
+                    return composited.convert("RGB")
+                finally:
+                    composited.close()
+            finally:
+                bg.close()
+        finally:
+            rgba.close()
+    return img.convert("RGB")
+
+
 def prepare_equirectangular(src: Path, dst: Path) -> None:
     """Convert generated interior panorama to crisp 2:1 equirectangular (2048x1024)."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(src) as im:
-        im = im.convert("RGB").resize((2048, 1024), Image.Resampling.LANCZOS)
-        im.save(dst, "JPEG", quality=88, optimize=True)
+    with Image.open(src) as opened:
+        transposed = ImageOps.exif_transpose(opened)
+        rgb = _to_rgb_opaque(transposed)
+        if transposed is not opened:
+            transposed.close()
+        try:
+            resized = rgb.resize((2048, 1024), Image.Resampling.LANCZOS)
+            try:
+                resized.save(dst, "JPEG", quality=88, optimize=True)
+            finally:
+                resized.close()
+        finally:
+            rgb.close()
 
 
 def prepare_detail_photo(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(src) as im:
-        im = im.convert("RGB")
-        im.thumbnail((1600, 1000), Image.Resampling.LANCZOS)
-        im.save(dst, "JPEG", quality=88, optimize=True)
+    with Image.open(src) as opened:
+        transposed = ImageOps.exif_transpose(opened)
+        rgb = _to_rgb_opaque(transposed)
+        if transposed is not opened:
+            transposed.close()
+        try:
+            rgb.thumbnail((1600, 1000), Image.Resampling.LANCZOS)
+            rgb.save(dst, "JPEG", quality=88, optimize=True)
+        finally:
+            rgb.close()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
+def _write_studio_placeholder(dst: Path, size: Tuple[int, int], accent_rgb: Tuple[int, int, int]) -> None:
+    """Create a dark studio fallback JPEG when an optional demo source image is absent."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    w, h = size
+    img = Image.new("RGB", (w, h), (10, 13, 19))
+    try:
+        draw = ImageDraw.Draw(img, "RGBA")
+        draw.ellipse(
+            [int(w * 0.12), int(h * 0.14), int(w * 0.88), int(h * 0.86)],
+            outline=(accent_rgb[0], accent_rgb[1], accent_rgb[2], 70),
+            width=3,
+        )
+        draw.line([(0, int(h * 0.62)), (w, int(h * 0.62))], fill=(accent_rgb[0], accent_rgb[1], accent_rgb[2], 45), width=2)
+        img.save(dst, "JPEG", quality=84, optimize=True)
+    finally:
+        img.close()
+
+
+def _resolve_safe_car_dir(cars_root: Path, car_id: str) -> Path:
+    if not CAR_ID_PATTERN.fullmatch(car_id):
+        raise ValueError(f"Invalid vehicle id {car_id!r}")
+    root_resolved = cars_root.resolve()
+    car_resolved = (root_resolved / car_id).resolve()
+    if not car_resolved.is_relative_to(root_resolved) or car_resolved == root_resolved:
+        raise ValueError(f"Unsafe vehicle directory outside {root_resolved}: {car_resolved}")
+    return car_resolved
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Generate demo vehicle 360° assets and JSON configs.")
     parser.add_argument("--repo-root", type=Path, required=True)
     parser.add_argument("--artifact-dir", type=Path, required=True)
     args = parser.parse_args()
 
-    cars_root = args.repo_root / "public" / "cars"
-    cars_root.mkdir(parents=True, exist_ok=True)
+    if not args.repo_root.exists() or not args.repo_root.is_dir():
+        print(f"Error: --repo-root does not exist or is not a directory: {args.repo_root}", file=sys.stderr)
+        return 1
+    if not args.artifact_dir.exists() or not args.artifact_dir.is_dir():
+        print(f"Error: --artifact-dir does not exist or is not a directory: {args.artifact_dir}", file=sys.stderr)
+        return 1
 
-    # Locate generated AI images from artifact dir
-    def find_latest(prefix: str) -> Path | None:
-        matches = sorted(args.artifact_dir.glob(f"{prefix}*.jpg")) + sorted(args.artifact_dir.glob(f"{prefix}*.png"))
-        return matches[-1] if matches else None
+    cars_root = (args.repo_root / "public" / "cars").resolve()
+    cars_root.mkdir(parents=True, exist_ok=True)
+    artifact_root = args.artifact_dir.resolve()
+
+    # Locate generated AI images from artifact dir (restrict to regular files inside artifact_dir)
+    def find_latest(prefix: str) -> Optional[Path]:
+        candidates: List[Path] = []
+        for ext in ("jpg", "jpeg", "png", "webp"):
+            for match in args.artifact_dir.glob(f"{prefix}*.{ext}"):
+                try:
+                    resolved = match.resolve()
+                except OSError:
+                    continue
+                if resolved.is_relative_to(artifact_root) and resolved.is_file():
+                    candidates.append(resolved)
+        candidates.sort()
+        return candidates[-1] if candidates else None
 
     cabin_src = find_latest("demo_cabin_360")
     engine_src = find_latest("demo_engine_bay")
@@ -334,6 +457,8 @@ def main() -> None:
             "priceEur": 74900,
             "mileageKm": 14200,
             "powerHp": 410,
+            "drivetrain": {"en": "Rear-Wheel Drive (RWD)", "es-ES": "Tracción trasera (RWD)"},
+            "weightKg": 1580,
             "transmission": {"en": "8-Speed Dual-Clutch", "es-ES": "Automático doble embrague 8 vel."},
             "fuel": {"en": "Plug-in Hybrid", "es-ES": "Híbrido enchufable"},
             "color": {"en": "Obsidian Metallic", "es-ES": "Negro Obsidiana Metalizado"},
@@ -356,6 +481,8 @@ def main() -> None:
             "priceEur": 68400,
             "mileageKm": 6800,
             "powerHp": 520,
+            "drivetrain": {"en": "Dual-Motor AWD (4x4)", "es-ES": "Tracción total dual (AWD)"},
+            "weightKg": 2140,
             "transmission": {"en": "Single-Speed AWD", "es-ES": "Automático tracción total"},
             "fuel": {"en": "100% Electric (610 km WLTP)", "es-ES": "100% Eléctrico (610 km WLTP)"},
             "color": {"en": "Glacier Silver Metallic", "es-ES": "Plata Glaciar Metalizado"},
@@ -378,6 +505,8 @@ def main() -> None:
             "priceEur": 92500,
             "mileageKm": 9450,
             "powerHp": 495,
+            "drivetrain": {"en": "Rear-Wheel Drive (RWD)", "es-ES": "Tracción trasera (RWD)"},
+            "weightKg": 1465,
             "transmission": {"en": "7-Speed PDK Automatic", "es-ES": "Automático secuencial 7 vel."},
             "fuel": {"en": "Petrol V8", "es-ES": "Gasolina V8"},
             "color": {"en": "Crimson Metallic", "es-ES": "Rojo Carmesí Metalizado"},
@@ -393,198 +522,228 @@ def main() -> None:
         },
     ]
 
-    index_ids = []
-    for v in vehicles:
-        car_id = v["id"]
-        index_ids.append(car_id)
-        car_dir = cars_root / car_id
-        ext_dir = car_dir / "exterior"
-        ext_dir.mkdir(parents=True, exist_ok=True)
+    index_ids: List[str] = []
+    try:
+        for v in vehicles:
+            car_id = str(v["id"])
+            index_ids.append(car_id)
+            car_dir = _resolve_safe_car_dir(cars_root, car_id)
+            ext_dir = car_dir / "exterior"
+            ext_dir.mkdir(parents=True, exist_ok=True)
 
-        bg = make_studio_background(v["accent_rgb"])
-        faces = build_vehicle_mesh(v["style"], v["body_rgb"], v["accent_rgb"])
+            bg = make_studio_background(v["accent_rgb"])
+            try:
+                faces = build_vehicle_mesh(v["style"], v["body_rgb"], v["accent_rgb"])
 
-        print(f"Rendering {NUM_FRAMES} frames for {car_id}...")
-        for idx in range(NUM_FRAMES):
-            angle = 0.58 + (idx / NUM_FRAMES) * math.tau
-            frame_img = render_frame(bg, faces, v["accent_rgb"], angle)
-            frame_img.save(ext_dir / f"frame_{idx + 1:03d}.jpg", "JPEG", quality=86, optimize=True)
+                print(f"Rendering {NUM_FRAMES} frames for {car_id}...")
+                for idx in range(NUM_FRAMES):
+                    angle = 0.58 + (idx / NUM_FRAMES) * math.tau
+                    frame_img = render_frame(bg, faces, v["accent_rgb"], angle)
+                    try:
+                        if frame_img.mode != "RGB":
+                            rgb_frame = _to_rgb_opaque(frame_img)
+                            try:
+                                rgb_frame.save(ext_dir / f"frame_{idx + 1:03d}.jpg", "JPEG", quality=86, optimize=True)
+                            finally:
+                                rgb_frame.close()
+                        else:
+                            frame_img.save(ext_dir / f"frame_{idx + 1:03d}.jpg", "JPEG", quality=86, optimize=True)
+                    finally:
+                        frame_img.close()
+            finally:
+                bg.close()
 
-        # Copy/prepare high-res interior panorama and detail photos
-        if cabin_src:
-            prepare_equirectangular(cabin_src, car_dir / "interior" / "cabin_360.jpg")
-        if engine_src:
-            prepare_detail_photo(engine_src, car_dir / "details" / "engine.jpg")
-        if trunk_src:
-            prepare_detail_photo(trunk_src, car_dir / "details" / "trunk.jpg")
-        if wheel_src:
-            prepare_detail_photo(wheel_src, car_dir / "details" / "wheel.jpg")
-        if cond_src:
-            prepare_detail_photo(cond_src, car_dir / "details" / "condition.jpg")
+            # Copy/prepare high-res interior panorama and detail photos (with fallback placeholders)
+            cabin_dst = car_dir / "interior" / "cabin_360.jpg"
+            if cabin_src:
+                prepare_equirectangular(cabin_src, cabin_dst)
+            else:
+                print(f"Warning: demo_cabin_360 not found in {args.artifact_dir}; writing fallback panorama for {car_id}.", file=sys.stderr)
+                _write_studio_placeholder(cabin_dst, (2048, 1024), v["accent_rgb"])
 
-        # Compute exact headlight coordinates on Frame 1 (hero frame at 0.58 rad)
-        hl_left = project_3d((2.08, 0.56, 0.66), 0.58)
-        hl_right = project_3d((2.08, 0.56, -0.66), 0.58)
+            detail_sources = [
+                (engine_src, "demo_engine_bay", car_dir / "details" / "engine.jpg"),
+                (trunk_src, "demo_trunk_space", car_dir / "details" / "trunk.jpg"),
+                (wheel_src, "demo_wheel_brake", car_dir / "details" / "wheel.jpg"),
+                (cond_src, "demo_condition_paint", car_dir / "details" / "condition.jpg"),
+            ]
+            for src_path, prefix_name, dst_path in detail_sources:
+                if src_path:
+                    prepare_detail_photo(src_path, dst_path)
+                else:
+                    print(f"Warning: {prefix_name} not found in {args.artifact_dir}; writing fallback detail image {dst_path.name}.", file=sys.stderr)
+                    _write_studio_placeholder(dst_path, (1600, 1000), v["accent_rgb"])
 
-        car_json = {
-            "id": car_id,
-            "make": v["make"],
-            "model": v["model"],
-            "year": v["year"],
-            "trim": v["trim"],
-            "priceEur": v["priceEur"],
-            "mileageKm": v["mileageKm"],
-            "powerHp": v["powerHp"],
-            "transmission": v["transmission"],
-            "fuel": v["fuel"],
-            "color": v["color"],
-            "colorHex": v["colorHex"],
-            "location": v["location"],
-            "summary": v["summary"],
-            "heroFrame": f"/cars/{car_id}/exterior/frame_001.jpg",
-            "headlights": [
-                {"x": round((hl_left[0] / WIDTH) * 100.0, 2), "y": round((hl_left[1] / HEIGHT) * 100.0, 2)},
-                {"x": round((hl_right[0] / WIDTH) * 100.0, 2), "y": round((hl_right[1] / HEIGHT) * 100.0, 2)},
-            ],
-            "exterior": {
-                "frameCount": NUM_FRAMES,
-                "framePattern": f"/cars/{car_id}/exterior/frame_{{index}}.jpg",
-                "initialFrame": 1,
-                "padLength": 3,
-            },
-            "hotspots": [
-                {
-                    "id": "interior-cabin",
-                    "type": "interior",
-                    "category": "interior",
-                    "mode": "tracked",
-                    "title": {"en": "Interior Cabin 360°", "es-ES": "Habitáculo Interior 360°"},
-                    "description": {
-                        "en": "Step inside the full interactive 360° panoramic cabin.",
-                        "es-ES": "Entra en la vista panorámica 360° interactiva del habitáculo.",
-                    },
-                    "keyframes": compute_keyframes((0.05, 0.96, 0.88)),
+            # Compute exact headlight coordinates on Frame 1 (hero frame at 0.58 rad)
+            hl_left = project_3d((2.08, 0.56, 0.66), 0.58)
+            hl_right = project_3d((2.08, 0.56, -0.66), 0.58)
+
+            car_json = {
+                "id": car_id,
+                "status": "active",
+                "make": v["make"],
+                "model": v["model"],
+                "year": v["year"],
+                "trim": v["trim"],
+                "priceEur": v["priceEur"],
+                "mileageKm": v["mileageKm"],
+                "powerHp": v["powerHp"],
+                "drivetrain": v["drivetrain"],
+                "weightKg": v["weightKg"],
+                "transmission": v["transmission"],
+                "fuel": v["fuel"],
+                "color": v["color"],
+                "colorHex": v["colorHex"],
+                "location": v["location"],
+                "summary": v["summary"],
+                "heroFrame": f"/cars/{car_id}/exterior/frame_001.jpg",
+                "headlights": [
+                    {"x": round((hl_left[0] / WIDTH) * 100.0, 2), "y": round((hl_left[1] / HEIGHT) * 100.0, 2)},
+                    {"x": round((hl_right[0] / WIDTH) * 100.0, 2), "y": round((hl_right[1] / HEIGHT) * 100.0, 2)},
+                ],
+                "exterior": {
+                    "frameCount": NUM_FRAMES,
+                    "framePattern": f"/cars/{car_id}/exterior/frame_{{index}}.jpg",
+                    "initialFrame": 1,
+                    "padLength": 3,
                 },
-                {
-                    "id": "engine-bay",
-                    "type": "detail",
-                    "category": "engine",
-                    "mode": "tracked",
-                    "title": {"en": "Engine Bay / Under Hood", "es-ES": "Capó / Vano Motor"},
-                    "description": {
-                        "en": "Spotless engine compartment with full official dealership maintenance records, fresh fluids, and zero leaks detected during our 150-point inspection.",
-                        "es-ES": "Vano motor impecable con todas las revisiones oficiales al día, líquidos recién cambiados y cero fugas tras nuestra inspección de 150 puntos.",
-                    },
-                    "image": f"/cars/{car_id}/details/engine.jpg",
-                    "specs": [
-                        {"label": {"en": "Power", "es-ES": "Potencia"}, "value": f"{v['powerHp']} HP / CV"},
-                        {"label": {"en": "Service History", "es-ES": "Historial"}, "value": {"en": "100% Official Dealer", "es-ES": "100% Servicio Oficial"}},
-                    ],
-                    "keyframes": compute_keyframes((1.55, 0.74, 0.0)),
-                },
-                {
-                    "id": "wheel-brake",
-                    "type": "detail",
-                    "category": "wheel",
-                    "mode": "tracked",
-                    "title": {"en": "Wheel & Brake Detail", "es-ES": "Llantas y Frenos"},
-                    "description": {
-                        "en": "20-inch forged satin alloy wheels paired with 6-piston ceramic calipers and Michelin Pilot Sport 4S tires at 85% remaining tread.",
-                        "es-ES": "Llantas forjadas de 20 pulgadas en acabado satinado con pinzas cerámicas de 6 pistones y neumáticos Michelin Pilot Sport 4S al 85% de vida útil.",
-                    },
-                    "image": f"/cars/{car_id}/details/wheel.jpg",
-                    "specs": [
-                        {"label": {"en": "Wheel Size", "es-ES": "Medida"}, "value": "20\" Forged"},
-                        {"label": {"en": "Tread Remaining", "es-ES": "Dibujo restante"}, "value": "85% (6.8 mm)"},
-                    ],
-                    "keyframes": compute_keyframes((1.34, 0.36, 0.94)),
-                },
-                {
-                    "id": "trunk-space",
-                    "type": "detail",
-                    "category": "trunk",
-                    "mode": "tracked",
-                    "title": {"en": "Trunk Space", "es-ES": "Maletero"},
-                    "description": {
-                        "en": "Hands-free electric tailgate opening to a clean, carpeted 420-litre luggage bay with 40/20/40 folding rear backrests.",
-                        "es-ES": "Portón eléctrico manos libres con acceso a un maletero impecable de 420 litros y respaldos traseros abatibles 40/20/40.",
-                    },
-                    "image": f"/cars/{car_id}/details/trunk.jpg",
-                    "specs": [
-                        {"label": {"en": "Capacity", "es-ES": "Capacidad"}, "value": "420 L"},
-                        {"label": {"en": "Tailgate", "es-ES": "Portón"}, "value": {"en": "Power Hands-Free", "es-ES": "Eléctrico manos libres"}},
-                    ],
-                    "keyframes": compute_keyframes((-1.78, 0.84, 0.0)),
-                },
-                {
-                    "id": "condition-note",
-                    "type": "condition",
-                    "category": "condition",
-                    "severity": "minor",
-                    "mode": "tracked",
-                    "title": {"en": "Condition Note — Front Lip", "es-ES": "Nota de Estado — Paragolpes"},
-                    "description": {
-                        "en": "Full transparency: minor 3 mm stone chip on the lower front bumper edge, professionally touched up and sealed with clearcoat.",
-                        "es-ES": "Transparencia total: pequeño chinazo de 3 mm en el borde inferior del paragolpes delantero, retocado y sellado profesionalmente.",
-                    },
-                    "image": f"/cars/{car_id}/details/condition.jpg",
-                    "keyframes": compute_keyframes((2.08, 0.34, 0.35)),
-                },
-            ],
-            "interior": {
-                "panoramaUrl": f"/cars/{car_id}/interior/cabin_360.jpg",
-                "defaultYaw": 0.0,
-                "defaultPitch": -0.05,
                 "hotspots": [
                     {
-                        "id": "int-odometer",
-                        "yaw": -0.18,
-                        "pitch": -0.10,
-                        "title": {"en": "Digital Cluster & Odometer", "es-ES": "Cuadro Digital y Kilometraje"},
+                        "id": "interior-cabin",
+                        "type": "interior",
+                        "category": "interior",
+                        "mode": "tracked",
+                        "title": {"en": "Interior Cabin 360°", "es-ES": "Habitáculo Interior 360°"},
                         "description": {
-                            "en": f"12.3-inch configurable OLED cluster displaying {v['mileageKm']:,} verified kilometres with zero warning codes.",
-                            "es-ES": f"Cuadro OLED configurable de 12,3 pulgadas mostrando {v['mileageKm']:,} km certificados sin avisos ni fallos.",
+                            "en": "Step inside the full interactive 360° panoramic cabin.",
+                            "es-ES": "Entra en la vista panorámica 360° interactiva del habitáculo.",
                         },
+                        "keyframes": compute_keyframes((0.05, 0.96, 0.88)),
                     },
                     {
-                        "id": "int-infotainment",
-                        "yaw": 0.22,
-                        "pitch": -0.08,
-                        "title": {"en": "Infotainment & Navigation", "es-ES": "Infoentretenimiento y Navegación"},
+                        "id": "engine-bay",
+                        "type": "detail",
+                        "category": "engine",
+                        "mode": "tracked",
+                        "title": {"en": "Engine Bay / Under Hood", "es-ES": "Capó / Vano Motor"},
                         "description": {
-                            "en": "14-inch HD touchscreen with wireless Apple CarPlay, Android Auto, real-time European traffic, and 360° surround cameras.",
-                            "es-ES": "Pantalla táctil HD de 14 pulgadas con Apple CarPlay y Android Auto inalámbricos, tráfico europeo en tiempo real y cámaras 360°.",
+                            "en": "Spotless engine compartment with full official dealership maintenance records, fresh fluids, and zero leaks detected during our 150-point inspection.",
+                            "es-ES": "Vano motor impecable con todas las revisiones oficiales al día, líquidos recién cambiados y cero fugas tras nuestra inspección de 150 puntos.",
                         },
+                        "image": f"/cars/{car_id}/details/engine.jpg",
+                        "specs": [
+                            {"label": {"en": "Power", "es-ES": "Potencia"}, "value": {"en": f"{v['powerHp']} HP", "es-ES": f"{v['powerHp']} CV"}},
+                            {"label": {"en": "Service History", "es-ES": "Historial"}, "value": {"en": "100% Official Dealer", "es-ES": "100% Servicio Oficial"}},
+                        ],
+                        "keyframes": compute_keyframes((1.55, 0.74, 0.0)),
                     },
                     {
-                        "id": "int-seats",
-                        "yaw": 2.95,
-                        "pitch": -0.18,
-                        "title": {"en": "Rear Seats & Upholstery", "es-ES": "Plazas Traseras y Tapicería"},
+                        "id": "wheel-brake",
+                        "type": "detail",
+                        "category": "wheel",
+                        "mode": "tracked",
+                        "title": {"en": "Wheel & Brake Detail", "es-ES": "Llantas y Frenos"},
                         "description": {
-                            "en": "Unmarked Nappa leather and Alcantara upholstery with ISOFIX anchors and dual-zone rear climate vents.",
-                            "es-ES": "Tapicería impecable en cuero Nappa y Alcantara con anclajes ISOFIX y salidas de climatización traseras.",
+                            "en": "20-inch forged satin alloy wheels paired with 6-piston ceramic calipers and Michelin Pilot Sport 4S tires at 85% remaining tread.",
+                            "es-ES": "Llantas forjadas de 20 pulgadas en acabado satinado con pinzas cerámicas de 6 pistones y neumáticos Michelin Pilot Sport 4S al 85% de vida útil.",
                         },
+                        "image": f"/cars/{car_id}/details/wheel.jpg",
+                        "specs": [
+                            {"label": {"en": "Wheel Size", "es-ES": "Medida"}, "value": {"en": "20\" Forged", "es-ES": "20\" Forjadas"}},
+                            {"label": {"en": "Tread Remaining", "es-ES": "Dibujo restante"}, "value": "85% (6.8 mm)"},
+                        ],
+                        "keyframes": compute_keyframes((1.34, 0.36, 0.94)),
                     },
                     {
-                        "id": "int-sunroof",
-                        "yaw": 0.05,
-                        "pitch": 0.72,
-                        "title": {"en": "Panoramic Glass Roof", "es-ES": "Techo Panorámico de Cristal"},
+                        "id": "trunk-space",
+                        "type": "detail",
+                        "category": "trunk",
+                        "mode": "tracked",
+                        "title": {"en": "Trunk Space", "es-ES": "Maletero"},
                         "description": {
-                            "en": "Acoustic UV-tinted panoramic glass roof with electric sunshade.",
-                            "es-ES": "Techo panorámico de cristal acústico con filtro UV y cortinilla eléctrica.",
+                            "en": "Hands-free electric tailgate opening to a clean, carpeted 420-litre luggage bay with 40/20/40 folding rear backrests.",
+                            "es-ES": "Portón eléctrico manos libres con acceso a un maletero impecable de 420 litros y respaldos traseros abatibles 40/20/40.",
                         },
+                        "image": f"/cars/{car_id}/details/trunk.jpg",
+                        "specs": [
+                            {"label": {"en": "Capacity", "es-ES": "Capacidad"}, "value": "420 L"},
+                            {"label": {"en": "Tailgate", "es-ES": "Portón"}, "value": {"en": "Power Hands-Free", "es-ES": "Eléctrico manos libres"}},
+                        ],
+                        "keyframes": compute_keyframes((-1.78, 0.84, 0.0)),
+                    },
+                    {
+                        "id": "condition-note",
+                        "type": "condition",
+                        "category": "condition",
+                        "severity": "minor",
+                        "mode": "tracked",
+                        "title": {"en": "Condition Note — Front Lip", "es-ES": "Nota de Estado — Paragolpes"},
+                        "description": {
+                            "en": "Full transparency: minor 3 mm stone chip on the lower front bumper edge, professionally touched up and sealed with clearcoat.",
+                            "es-ES": "Transparencia total: pequeño chinazo de 3 mm en el borde inferior del paragolpes delantero, retocado y sellado profesionalmente.",
+                        },
+                        "image": f"/cars/{car_id}/details/condition.jpg",
+                        "keyframes": compute_keyframes((2.08, 0.34, 0.35)),
                     },
                 ],
-            },
-        }
+                "interior": {
+                    "panoramaUrl": f"/cars/{car_id}/interior/cabin_360.jpg",
+                    "defaultYaw": 0.0,
+                    "defaultPitch": -0.05,
+                    "hotspots": [
+                        {
+                            "id": "int-odometer",
+                            "yaw": -0.18,
+                            "pitch": -0.10,
+                            "title": {"en": "Digital Cluster & Odometer", "es-ES": "Cuadro Digital y Kilometraje"},
+                            "description": {
+                                "en": f"12.3-inch configurable OLED cluster displaying {v['mileageKm']:,} verified kilometres with zero warning codes.",
+                                "es-ES": f"Cuadro OLED configurable de 12,3 pulgadas mostrando {v['mileageKm']:,} km certificados sin avisos ni fallos.",
+                            },
+                        },
+                        {
+                            "id": "int-infotainment",
+                            "yaw": 0.22,
+                            "pitch": -0.08,
+                            "title": {"en": "Infotainment & Navigation", "es-ES": "Infoentretenimiento y Navegación"},
+                            "description": {
+                                "en": "14-inch HD touchscreen with wireless Apple CarPlay, Android Auto, real-time European traffic, and 360° surround cameras.",
+                                "es-ES": "Pantalla táctil HD de 14 pulgadas con Apple CarPlay y Android Auto inalámbricos, tráfico europeo en tiempo real y cámaras 360°.",
+                            },
+                        },
+                        {
+                            "id": "int-seats",
+                            "yaw": 2.95,
+                            "pitch": -0.18,
+                            "title": {"en": "Rear Seats & Upholstery", "es-ES": "Plazas Traseras y Tapicería"},
+                            "description": {
+                                "en": "Unmarked Nappa leather and Alcantara upholstery with ISOFIX anchors and dual-zone rear climate vents.",
+                                "es-ES": "Tapicería impecable en cuero Nappa y Alcantara con anclajes ISOFIX y salidas de climatización traseras.",
+                            },
+                        },
+                        {
+                            "id": "int-sunroof",
+                            "yaw": 0.05,
+                            "pitch": 0.72,
+                            "title": {"en": "Panoramic Glass Roof", "es-ES": "Techo Panorámico de Cristal"},
+                            "description": {
+                                "en": "Acoustic UV-tinted panoramic glass roof with electric sunshade.",
+                                "es-ES": "Techo panorámico de cristal acústico con filtro UV y cortinilla eléctrica.",
+                            },
+                        },
+                    ],
+                },
+            }
 
-        (car_dir / "car.json").write_text(json.dumps(car_json, indent=2, ensure_ascii=False), encoding="utf-8")
+            (car_dir / "car.json").write_text(json.dumps(car_json, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    (cars_root / "index.json").write_text(json.dumps({"cars": index_ids}, indent=2), encoding="utf-8")
-    print(f"Done! Generated {len(index_ids)} complete demo vehicles in {cars_root}")
+        (cars_root / "index.json").write_text(json.dumps({"cars": index_ids}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"Done! Generated {len(index_ids)} complete demo vehicles in {cars_root}")
+        return 0
+    except Exception as exc:
+        print(f"Error generating demo assets: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

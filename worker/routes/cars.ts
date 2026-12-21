@@ -1,7 +1,12 @@
 import { Hono } from 'hono';
 import type { CarLifecycleStatus, CarRow, HonoVariables, SubscriptionStatus, TenantRow, UserRow, WorkerEnv } from '../types';
 import { requireAuth } from './auth';
-import { sanitizeAllowedDomains } from '../middleware/security';
+import {
+  isPrelaunchBlockedEmail,
+  sanitizeAllowedDomains,
+  sanitizeCtaUrl,
+  sanitizeMediaUrl,
+} from '../middleware/security';
 
 export function isSubscriptionActive(status: SubscriptionStatus | string): boolean {
   return status === 'active' || status === 'trialing';
@@ -9,6 +14,10 @@ export function isSubscriptionActive(status: SubscriptionStatus | string): boole
 
 export function canAccessOwnerEndpoint(role: string | undefined | null): boolean {
   return role === 'owner';
+}
+
+export function canAccessDealerVehicleEndpoint(role: string | undefined | null): boolean {
+  return role === 'owner' || role === 'customer';
 }
 
 export interface PriceUpdateResult {
@@ -112,6 +121,122 @@ export function evaluateSlotAllowance(
   return { allowed: true, activeSlots: projectedSlots, maxSlots };
 }
 
+function safeParseJsonObject(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function safeParseAllowedDomains(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function sanitizeMediaUrlList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.map((u) => sanitizeMediaUrl(u)).filter((u): u is string => u !== null);
+}
+
+function sanitizeMediaUrlPattern(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  const probe = trimmed.replace(/\{index\}/g, '001');
+  if (!sanitizeMediaUrl(probe)) return null;
+  return trimmed;
+}
+
+function sanitizeCarMediaFields(data: Record<string, unknown>): void {
+  if (typeof data.heroFrame === 'string') {
+    const clean = sanitizeMediaUrl(data.heroFrame);
+    if (clean) data.heroFrame = clean;
+    else delete data.heroFrame;
+  }
+
+  if (data.exterior && typeof data.exterior === 'object' && !Array.isArray(data.exterior)) {
+    const ext = { ...(data.exterior as Record<string, unknown>) };
+    if (typeof ext.framePattern === 'string') {
+      const clean = sanitizeMediaUrlPattern(ext.framePattern);
+      if (clean) ext.framePattern = clean;
+      else delete ext.framePattern;
+    }
+    if (typeof ext.mobileFramePattern === 'string') {
+      const clean = sanitizeMediaUrlPattern(ext.mobileFramePattern);
+      if (clean) ext.mobileFramePattern = clean;
+      else delete ext.mobileFramePattern;
+    }
+    if (Array.isArray(ext.frameUrls)) {
+      ext.frameUrls = sanitizeMediaUrlList(ext.frameUrls) ?? [];
+    }
+    if (Array.isArray(ext.mobileFrameUrls)) {
+      ext.mobileFrameUrls = sanitizeMediaUrlList(ext.mobileFrameUrls) ?? [];
+    }
+    if (typeof ext.previewFrameUrl === 'string') {
+      const clean = sanitizeMediaUrl(ext.previewFrameUrl);
+      if (clean) ext.previewFrameUrl = clean;
+      else delete ext.previewFrameUrl;
+    }
+    data.exterior = ext;
+  }
+
+  if (data.interior && typeof data.interior === 'object' && !Array.isArray(data.interior)) {
+    const interior = { ...(data.interior as Record<string, unknown>) };
+    if (typeof interior.panoramaUrl === 'string') {
+      const clean = sanitizeMediaUrl(interior.panoramaUrl);
+      if (clean) interior.panoramaUrl = clean;
+      else delete interior.panoramaUrl;
+    }
+    if (Array.isArray(interior.views)) {
+      interior.views = interior.views.flatMap((view) => {
+        if (!view || typeof view !== 'object' || Array.isArray(view)) return [];
+        const v = view as Record<string, unknown>;
+        if (typeof v.url !== 'string') return [];
+        const clean = sanitizeMediaUrl(v.url);
+        if (!clean) return [];
+        return [{ ...v, url: clean }];
+      });
+    }
+    data.interior = interior;
+  }
+
+  if (Array.isArray(data.hotspots)) {
+    data.hotspots = data.hotspots.map((hs) => {
+      if (!hs || typeof hs !== 'object' || Array.isArray(hs)) return hs;
+      const copy = { ...(hs as Record<string, unknown>) };
+      if (typeof copy.image === 'string') {
+        const clean = sanitizeMediaUrl(copy.image);
+        if (clean) copy.image = clean;
+        else delete copy.image;
+      }
+      return copy;
+    });
+  }
+
+  if (Array.isArray(data.gallery)) {
+    data.gallery = data.gallery
+      .map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+        const copy = { ...(item as Record<string, unknown>) };
+        const clean = sanitizeMediaUrl(copy.url);
+        if (!clean) return null;
+        copy.url = clean;
+        return copy;
+      })
+      .filter((item): item is Record<string, unknown> => item !== null);
+  }
+}
+
 function serializeTenantPublic(tenant: TenantRow) {
   return {
     slug: tenant.slug,
@@ -126,7 +251,7 @@ function serializeTenantPublic(tenant: TenantRow) {
 }
 
 function serializeCarRow(row: CarRow) {
-  const parsed = JSON.parse(row.data_json) as Record<string, unknown>;
+  const parsed = safeParseJsonObject(row.data_json);
   return {
     ...parsed,
     id: row.slug,
@@ -153,6 +278,10 @@ export const publicRoutes = new Hono<{ Bindings: WorkerEnv; Variables: HonoVaria
  */
 publicRoutes.get('/tenants/:slug', async (c) => {
   const slug = c.req.param('slug').trim().toLowerCase();
+  if (!slug || slug.length > 100) {
+    return c.json({ error: 'invalid_tenant_slug' }, 400);
+  }
+
   const tenant = await c.env.DB.prepare('SELECT * FROM tenants WHERE slug = ?')
     .bind(slug)
     .first<TenantRow>();
@@ -170,23 +299,22 @@ publicRoutes.get('/tenants/:slug', async (c) => {
     });
   }
 
-  const [totalRow, carsRes] = await Promise.all([
-    c.env.DB.prepare('SELECT COUNT(*) as totalCount FROM cars WHERE tenant_id = ?')
-      .bind(tenant.id)
-      .first<{ totalCount: number }>(),
+  const [totalBatch, carsBatch] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT COUNT(*) as totalCount FROM cars WHERE tenant_id = ?').bind(tenant.id),
     c.env.DB.prepare(
       `SELECT * FROM cars
        WHERE tenant_id = ? AND status IN ('active', 'reserved', 'sold')
        ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'reserved' THEN 1 WHEN 'sold' THEN 2 ELSE 3 END, created_at DESC`,
-    )
-      .bind(tenant.id)
-      .all<CarRow>(),
+    ).bind(tenant.id),
   ]);
+
+  const totalRow = totalBatch.results[0] as { totalCount: number } | undefined;
+  const carRows = (carsBatch.results ?? []) as CarRow[];
 
   return c.json({
     paused: false,
     tenant: serializeTenantPublic(tenant),
-    cars: carsRes.results.map(serializeCarRow),
+    cars: carRows.map(serializeCarRow),
     totalTenantCars: totalRow?.totalCount ?? 0,
   });
 });
@@ -198,6 +326,9 @@ publicRoutes.get('/tenants/:slug', async (c) => {
 publicRoutes.get('/tenants/:slug/cars/:carId', async (c) => {
   const slug = c.req.param('slug').trim().toLowerCase();
   const carSlug = c.req.param('carId').trim();
+  if (!slug || !carSlug || slug.length > 100 || carSlug.length > 120) {
+    return c.json({ error: 'invalid_parameters' }, 400);
+  }
 
   const tenant = await c.env.DB.prepare('SELECT * FROM tenants WHERE slug = ?')
     .bind(slug)
@@ -234,12 +365,20 @@ publicRoutes.get('/tenants/:slug/cars/:carId', async (c) => {
 
 export const dealerRoutes = new Hono<{ Bindings: WorkerEnv; Variables: HonoVariables }>();
 dealerRoutes.use('*', requireAuth);
+dealerRoutes.use('*', async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'no-store');
+});
 
 /**
  * GET /api/dealer/config
  * Exposes public client configuration (Google Picker API key & OAuth Client ID) for authenticated portal sessions.
  */
 dealerRoutes.get('/config', (c) => {
+  const session = c.get('session')!;
+  if (!canAccessDealerVehicleEndpoint(session.role)) {
+    return c.json({ error: 'forbidden', message: 'Dealer portal access required.' }, 403);
+  }
   return c.json({
     googleApiKey: c.env.GOOGLE_API_KEY ?? '',
     googleClientId: c.env.GOOGLE_CLIENT_ID ?? '',
@@ -251,18 +390,21 @@ dealerRoutes.get('/config', (c) => {
  */
 dealerRoutes.get('/cars', async (c) => {
   const session = c.get('session')!;
-  const tenant = await c.env.DB.prepare('SELECT * FROM tenants WHERE id = ?')
-    .bind(session.tenantId)
-    .first<TenantRow>();
+  if (!canAccessDealerVehicleEndpoint(session.role)) {
+    return c.json({ error: 'forbidden', message: 'Dealer portal access required.' }, 403);
+  }
 
+  const [tenantBatch, carsBatch] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT * FROM tenants WHERE id = ?').bind(session.tenantId),
+    c.env.DB.prepare(
+      "SELECT * FROM cars WHERE tenant_id = ? AND status != 'deleted' ORDER BY updated_at DESC",
+    ).bind(session.tenantId),
+  ]);
+
+  const tenant = tenantBatch.results[0] as TenantRow | undefined;
   if (!tenant) return c.json({ error: 'tenant_not_found' }, 404);
 
-  const { results } = await c.env.DB.prepare(
-    "SELECT * FROM cars WHERE tenant_id = ? AND status != 'deleted' ORDER BY updated_at DESC",
-  )
-    .bind(tenant.id)
-    .all<CarRow>();
-
+  const results = (carsBatch.results ?? []) as CarRow[];
   const activeSlots = results.filter((r) => r.status === 'active').length;
 
   return c.json({
@@ -279,7 +421,7 @@ dealerRoutes.get('/cars', async (c) => {
       accentColor: tenant.accent_color,
       ctaLabel: tenant.cta_label,
       ctaUrl: tenant.cta_url,
-      allowedDomains: JSON.parse(tenant.allowed_domains || '[]') as string[],
+      allowedDomains: safeParseAllowedDomains(tenant.allowed_domains),
     },
   });
 });
@@ -290,6 +432,10 @@ dealerRoutes.get('/cars', async (c) => {
  */
 dealerRoutes.post('/cars', async (c) => {
   const session = c.get('session')!;
+  if (!canAccessDealerVehicleEndpoint(session.role)) {
+    return c.json({ error: 'forbidden', message: 'Dealer portal access required.' }, 403);
+  }
+
   const tenant = await c.env.DB.prepare('SELECT * FROM tenants WHERE id = ?')
     .bind(session.tenantId)
     .first<TenantRow>();
@@ -297,7 +443,9 @@ dealerRoutes.post('/cars', async (c) => {
   if (!tenant) return c.json({ error: 'tenant_not_found' }, 404);
 
   const payload = await c.req.json<Record<string, unknown>>().catch(() => null);
-  if (!payload || typeof payload.make !== 'string' || typeof payload.model !== 'string') {
+  const make = typeof payload?.make === 'string' ? payload.make.trim() : '';
+  const model = typeof payload?.model === 'string' ? payload.model.trim() : '';
+  if (!payload || !make || !model || make.length > 100 || model.length > 100) {
     return c.json({ error: 'invalid_payload', message: 'Vehicle make and model are required.' }, 400);
   }
 
@@ -309,6 +457,16 @@ dealerRoutes.post('/cars', async (c) => {
     );
   }
 
+  if (
+    payload.status !== undefined &&
+    payload.status !== 'active' &&
+    payload.status !== 'reserved' &&
+    payload.status !== 'sold' &&
+    payload.status !== 'archived'
+  ) {
+    return c.json({ error: 'invalid_status', message: 'Invalid vehicle status.' }, 400);
+  }
+
   const desiredStatus: CarLifecycleStatus =
     payload.status === 'sold' ||
     payload.status === 'reserved' ||
@@ -316,53 +474,92 @@ dealerRoutes.post('/cars', async (c) => {
       ? payload.status
       : 'active';
 
-  const countRow = await c.env.DB.prepare(
-    "SELECT COUNT(*) as activeCount FROM cars WHERE tenant_id = ? AND status = 'active'",
-  )
-    .bind(tenant.id)
-    .first<{ activeCount: number }>();
-
-  const slotCheck = evaluateSlotAllowance(
-    tenant.subscription_status,
-    countRow?.activeCount ?? 0,
-    tenant.max_car_slots,
-    desiredStatus,
-    false,
-  );
-
-  if (!slotCheck.allowed) {
-    return c.json(
-      {
-        error: slotCheck.reason,
-        message:
-          slotCheck.reason === 'slot_limit_reached'
-            ? `Active slot limit reached (${slotCheck.activeSlots}/${slotCheck.maxSlots}). Mark a car Sold/Reserved or upgrade your plan.`
-            : 'Your subscription is not active. Please update billing to publish vehicles.',
-        activeSlots: slotCheck.activeSlots,
-        maxSlots: slotCheck.maxSlots,
-      },
-      403,
-    );
+  const rawPrice = payload.priceEur === undefined ? 0 : Number(payload.priceEur);
+  if (!Number.isFinite(rawPrice) || rawPrice < 0) {
+    return c.json({ error: 'invalid_price', message: 'Price must be a valid non-negative number.' }, 400);
   }
+  const priceEur = Math.round(rawPrice);
+
+  const rawYear = payload.year === undefined ? new Date().getFullYear() : Number(payload.year);
+  if (!Number.isFinite(rawYear) || rawYear < 1900 || rawYear > 2100) {
+    return c.json({ error: 'invalid_year', message: 'Vehicle year must be between 1900 and 2100.' }, 400);
+  }
+  const year = Math.round(rawYear);
+
+  const rawMileage = payload.mileageKm === undefined ? 0 : Number(payload.mileageKm);
+  if (!Number.isFinite(rawMileage) || rawMileage < 0) {
+    return c.json({ error: 'invalid_mileage', message: 'Mileage must be a non-negative number.' }, 400);
+  }
+  const mileageKm = Math.round(rawMileage);
+
+  const rawPower = payload.powerHp === undefined ? 0 : Number(payload.powerHp);
+  if (!Number.isFinite(rawPower) || rawPower < 0) {
+    return c.json({ error: 'invalid_power', message: 'Power must be a non-negative number.' }, 400);
+  }
+  const powerHp = Math.round(rawPower);
+
+  let weightKg: number | null = null;
+  if (payload.weightKg !== undefined && payload.weightKg !== null && payload.weightKg !== '') {
+    const rawWeight = Number(payload.weightKg);
+    if (!Number.isFinite(rawWeight) || rawWeight <= 0) {
+      return c.json({ error: 'invalid_weight', message: 'Weight must be a positive number.' }, 400);
+    }
+    weightKg = Math.round(rawWeight);
+  }
+
+  const colorHex =
+    typeof payload.colorHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(payload.colorHex.trim())
+      ? payload.colorHex.trim()
+      : null;
+
+  const trim = typeof payload.trim === 'string' ? payload.trim.trim().slice(0, 140) || null : null;
+  const location =
+    typeof payload.location === 'string' && payload.location.trim()
+      ? payload.location.trim().slice(0, 140)
+      : 'Madrid, España';
 
   const dbId = crypto.randomUUID();
   const rawSlug =
     typeof payload.id === 'string' && payload.id.trim()
       ? payload.id.trim()
-      : `${payload.make}-${payload.model}-${Date.now()}`;
-  const slug = rawSlug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/(^-|-$)/g, '');
+      : `${make}-${model}-${Date.now()}`;
+  const slug =
+    rawSlug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 100) ||
+    `car-${dbId.slice(0, 8)}`;
 
-  const priceEur = Number(payload.priceEur ?? 0);
-  const cleanPayload: Record<string, unknown> = { ...payload, id: slug, status: desiredStatus };
-  const hasValidOffer =
+  const cleanPayload: Record<string, unknown> = {
+    ...payload,
+    id: slug,
+    status: desiredStatus,
+    make,
+    model,
+    year,
+    priceEur,
+    mileageKm,
+    powerHp,
+    location,
+  };
+  delete cleanPayload.dbId;
+  delete cleanPayload.tenant_id;
+  delete cleanPayload.tenantId;
+  delete cleanPayload.deleted_at;
+  if (weightKg !== null) cleanPayload.weightKg = weightKg;
+  else delete cleanPayload.weightKg;
+  if (colorHex) cleanPayload.colorHex = colorHex;
+  else delete cleanPayload.colorHex;
+  if (trim) cleanPayload.trim = trim;
+  else delete cleanPayload.trim;
+
+  sanitizeCarMediaFields(cleanPayload);
+
+  if (
     payload.showPriceDrop === true &&
     typeof payload.previousPriceEur === 'number' &&
     Number.isFinite(payload.previousPriceEur) &&
-    payload.previousPriceEur > priceEur;
-
-  if (hasValidOffer) {
+    payload.previousPriceEur > priceEur
+  ) {
     cleanPayload.showPriceDrop = true;
-    cleanPayload.previousPriceEur = Math.round(payload.previousPriceEur as number);
+    cleanPayload.previousPriceEur = Math.round(payload.previousPriceEur);
   } else {
     delete cleanPayload.showPriceDrop;
     delete cleanPayload.previousPriceEur;
@@ -370,30 +567,107 @@ dealerRoutes.post('/cars', async (c) => {
 
   const dataJson = JSON.stringify(cleanPayload);
 
-  await c.env.DB.prepare(
-    `INSERT INTO cars (
-      id, tenant_id, slug, status, make, model, year, trim,
-      price_eur, mileage_km, power_hp, weight_kg, color_hex, location, data_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      dbId,
-      tenant.id,
-      slug,
-      desiredStatus,
-      String(payload.make),
-      String(payload.model),
-      Number(payload.year ?? new Date().getFullYear()),
-      typeof payload.trim === 'string' ? payload.trim : null,
-      priceEur,
-      Number(payload.mileageKm ?? 0),
-      Number(payload.powerHp ?? 0),
-      payload.weightKg ? Number(payload.weightKg) : null,
-      typeof payload.colorHex === 'string' ? payload.colorHex : null,
-      typeof payload.location === 'string' ? payload.location : 'Madrid, España',
-      dataJson,
-    )
-    .run();
+  try {
+    if (desiredStatus === 'active') {
+      // Atomic conditional insert enforces subscription status & slot limit without TOCTOU races
+      const insertResult = await c.env.DB.prepare(
+        `INSERT INTO cars (
+          id, tenant_id, slug, status, make, model, year, trim,
+          price_eur, mileage_km, power_hp, weight_kg, color_hex, location, data_json
+        )
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE (SELECT subscription_status FROM tenants WHERE id = ?) IN ('active', 'trialing')
+          AND (SELECT COUNT(*) FROM cars WHERE tenant_id = ? AND status = 'active') < (SELECT max_car_slots FROM tenants WHERE id = ?)`,
+      )
+        .bind(
+          dbId,
+          tenant.id,
+          slug,
+          desiredStatus,
+          make,
+          model,
+          year,
+          trim,
+          priceEur,
+          mileageKm,
+          powerHp,
+          weightKg,
+          colorHex,
+          location,
+          dataJson,
+          tenant.id,
+          tenant.id,
+          tenant.id,
+        )
+        .run();
+
+      if (!insertResult.meta.changes) {
+        const [latestTenant, countRow] = await Promise.all([
+          c.env.DB.prepare('SELECT subscription_status, max_car_slots FROM tenants WHERE id = ?')
+            .bind(tenant.id)
+            .first<Pick<TenantRow, 'subscription_status' | 'max_car_slots'>>(),
+          c.env.DB.prepare("SELECT COUNT(*) as activeCount FROM cars WHERE tenant_id = ? AND status = 'active'")
+            .bind(tenant.id)
+            .first<{ activeCount: number }>(),
+        ]);
+        if (!latestTenant) return c.json({ error: 'tenant_not_found' }, 404);
+
+        const slotCheck = evaluateSlotAllowance(
+          latestTenant.subscription_status,
+          countRow?.activeCount ?? 0,
+          latestTenant.max_car_slots,
+          'active',
+          false,
+        );
+        return c.json(
+          {
+            error: slotCheck.reason ?? 'slot_limit_reached',
+            message:
+              slotCheck.reason === 'subscription_inactive'
+                ? 'Your subscription is not active. Please update billing to publish vehicles.'
+                : `Active slot limit reached (${slotCheck.activeSlots}/${slotCheck.maxSlots}). Mark a car Sold/Reserved or upgrade your plan.`,
+            activeSlots: slotCheck.activeSlots,
+            maxSlots: slotCheck.maxSlots,
+          },
+          403,
+        );
+      }
+    } else {
+      await c.env.DB.prepare(
+        `INSERT INTO cars (
+          id, tenant_id, slug, status, make, model, year, trim,
+          price_eur, mileage_km, power_hp, weight_kg, color_hex, location, data_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          dbId,
+          tenant.id,
+          slug,
+          desiredStatus,
+          make,
+          model,
+          year,
+          trim,
+          priceEur,
+          mileageKm,
+          powerHp,
+          weightKg,
+          colorHex,
+          location,
+          dataJson,
+        )
+        .run();
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('UNIQUE constraint failed')) {
+      return c.json(
+        { error: 'duplicate_car_id', message: 'A vehicle with this ID already exists.' },
+        409,
+      );
+    }
+    throw err;
+  }
 
   return c.json({ ok: true, id: slug, dbId, status: desiredStatus }, 201);
 });
@@ -404,26 +678,61 @@ dealerRoutes.post('/cars', async (c) => {
  */
 dealerRoutes.patch('/cars/:id', async (c) => {
   const session = c.get('session')!;
+  if (!canAccessDealerVehicleEndpoint(session.role)) {
+    return c.json({ error: 'forbidden', message: 'Dealer portal access required.' }, 403);
+  }
   const carKey = c.req.param('id');
 
-  const [tenant, existing] = await Promise.all([
-    c.env.DB.prepare('SELECT * FROM tenants WHERE id = ?').bind(session.tenantId).first<TenantRow>(),
+  const [tenantBatch, carBatch] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT * FROM tenants WHERE id = ?').bind(session.tenantId),
     c.env.DB.prepare('SELECT * FROM cars WHERE tenant_id = ? AND (id = ? OR slug = ?)')
-      .bind(session.tenantId, carKey, carKey)
-      .first<CarRow>(),
+      .bind(session.tenantId, carKey, carKey),
   ]);
+
+  const tenant = tenantBatch.results[0] as TenantRow | undefined;
+  const existing = carBatch.results[0] as CarRow | undefined;
 
   if (!tenant) return c.json({ error: 'tenant_not_found' }, 404);
   if (!existing || existing.status === 'deleted') return c.json({ error: 'car_not_found' }, 404);
 
   const isOwner = canAccessOwnerEndpoint(session.role);
-  const rawPatch = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+  if (existing.status === 'archived' && !isOwner) {
+    return c.json(
+      { error: 'forbidden', message: 'Customer profiles cannot modify or unarchive archived vehicles.' },
+      403,
+    );
+  }
+  const rawPatch = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) {
+    return c.json({ error: 'invalid_payload', message: 'Invalid JSON request body.' }, 400);
+  }
 
   if (rawPatch.status === 'archived' && !isOwner) {
     return c.json(
       { error: 'forbidden', message: 'Customer profiles cannot archive vehicles.' },
       403,
     );
+  }
+
+  if (
+    rawPatch.status !== undefined &&
+    rawPatch.status !== 'active' &&
+    rawPatch.status !== 'reserved' &&
+    rawPatch.status !== 'sold' &&
+    rawPatch.status !== 'archived'
+  ) {
+    return c.json({ error: 'invalid_status', message: 'Invalid vehicle status.' }, 400);
+  }
+
+  if (
+    rawPatch.priceEur !== undefined &&
+    (typeof rawPatch.priceEur !== 'number' || !Number.isFinite(rawPatch.priceEur) || rawPatch.priceEur < 0)
+  ) {
+    return c.json({ error: 'invalid_price', message: 'Price must be a valid non-negative number.' }, 400);
+  }
+
+  if (rawPatch.showPriceDrop !== undefined && typeof rawPatch.showPriceDrop !== 'boolean') {
+    return c.json({ error: 'invalid_payload', message: 'showPriceDrop must be a boolean.' }, 400);
   }
 
   const nextStatus: CarLifecycleStatus =
@@ -434,42 +743,59 @@ dealerRoutes.patch('/cars/:id', async (c) => {
       ? rawPatch.status
       : existing.status;
 
-  if (nextStatus === 'active' && existing.status !== 'active') {
-    const countRow = await c.env.DB.prepare(
-      "SELECT COUNT(*) as activeCount FROM cars WHERE tenant_id = ? AND status = 'active'",
-    )
-      .bind(tenant.id)
-      .first<{ activeCount: number }>();
+  const existingData = safeParseJsonObject(existing.data_json);
 
-    const slotCheck = evaluateSlotAllowance(
-      tenant.subscription_status,
-      countRow?.activeCount ?? 0,
-      tenant.max_car_slots,
-      'active',
-      false,
-    );
-
-    if (!slotCheck.allowed) {
-      return c.json(
-        {
-          error: slotCheck.reason,
-          message: `Cannot reactivate car: active slot limit reached (${slotCheck.activeSlots}/${slotCheck.maxSlots}).`,
-          activeSlots: slotCheck.activeSlots,
-          maxSlots: slotCheck.maxSlots,
-        },
-        403,
-      );
+  let scopedPatch: Record<string, unknown>;
+  if (isOwner) {
+    scopedPatch = { ...rawPatch };
+    delete scopedPatch.id;
+    delete scopedPatch.dbId;
+    delete scopedPatch.tenant_id;
+    delete scopedPatch.tenantId;
+    delete scopedPatch.deleted_at;
+    if (scopedPatch.mileageKm !== undefined) {
+      const m = Number(scopedPatch.mileageKm);
+      if (!Number.isFinite(m) || m < 0) {
+        return c.json({ error: 'invalid_mileage', message: 'Mileage must be a non-negative number.' }, 400);
+      }
+      scopedPatch.mileageKm = Math.round(m);
     }
+    if (scopedPatch.year !== undefined) {
+      const y = Number(scopedPatch.year);
+      if (!Number.isFinite(y) || y < 1900 || y > 2100) {
+        return c.json({ error: 'invalid_year', message: 'Year must be between 1900 and 2100.' }, 400);
+      }
+      scopedPatch.year = Math.round(y);
+    }
+    if (scopedPatch.powerHp !== undefined) {
+      const p = Number(scopedPatch.powerHp);
+      if (!Number.isFinite(p) || p < 0) {
+        return c.json({ error: 'invalid_power', message: 'Power must be a non-negative number.' }, 400);
+      }
+      scopedPatch.powerHp = Math.round(p);
+    }
+    if (scopedPatch.weightKg !== undefined && scopedPatch.weightKg !== null) {
+      const w = Number(scopedPatch.weightKg);
+      if (!Number.isFinite(w) || w <= 0) {
+        return c.json({ error: 'invalid_weight', message: 'Weight must be a positive number.' }, 400);
+      }
+      scopedPatch.weightKg = Math.round(w);
+    }
+    if (scopedPatch.colorHex !== undefined && scopedPatch.colorHex !== null) {
+      if (typeof scopedPatch.colorHex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(scopedPatch.colorHex.trim())) {
+        delete scopedPatch.colorHex;
+      } else {
+        scopedPatch.colorHex = scopedPatch.colorHex.trim();
+      }
+    }
+  } else {
+    // Customer role may ONLY toggle Available/Reserved/Sold and update price / offer badge
+    scopedPatch = {
+      ...(rawPatch.status !== undefined ? { status: nextStatus } : {}),
+      ...(rawPatch.priceEur !== undefined ? { priceEur: rawPatch.priceEur } : {}),
+      ...(rawPatch.showPriceDrop !== undefined ? { showPriceDrop: rawPatch.showPriceDrop } : {}),
+    };
   }
-
-  const existingData = JSON.parse(existing.data_json) as Record<string, unknown>;
-  const scopedPatch: Record<string, unknown> = isOwner
-    ? { ...rawPatch }
-    : {
-        ...(rawPatch.status !== undefined ? { status: nextStatus } : {}),
-        ...(rawPatch.priceEur !== undefined ? { priceEur: rawPatch.priceEur } : {}),
-        ...(rawPatch.showPriceDrop !== undefined ? { showPriceDrop: rawPatch.showPriceDrop } : {}),
-      };
 
   const priceResult = resolvePriceUpdate(existing.price_eur, existingData, {
     priceEur: scopedPatch.priceEur,
@@ -479,9 +805,18 @@ dealerRoutes.patch('/cars/:id', async (c) => {
   const mergedData: Record<string, unknown> = {
     ...existingData,
     ...scopedPatch,
+    id: existing.slug,
     status: nextStatus,
     priceEur: priceResult.priceEur,
   };
+  delete mergedData.dbId;
+  delete mergedData.tenant_id;
+  delete mergedData.tenantId;
+  delete mergedData.deleted_at;
+
+  if (isOwner) {
+    sanitizeCarMediaFields(mergedData);
+  }
 
   if (priceResult.showPriceDrop && priceResult.previousPriceEur !== undefined) {
     mergedData.showPriceDrop = true;
@@ -491,23 +826,148 @@ dealerRoutes.patch('/cars/:id', async (c) => {
     delete mergedData.previousPriceEur;
   }
 
-  await c.env.DB.prepare(
-    `UPDATE cars SET
-      status = ?,
-      price_eur = ?,
-      mileage_km = ?,
-      data_json = ?,
-      updated_at = datetime('now')
-     WHERE id = ?`,
-  )
-    .bind(
-      nextStatus,
-      priceResult.priceEur,
-      Number(mergedData.mileageKm ?? existing.mileage_km),
-      JSON.stringify(mergedData),
-      existing.id,
+  const nextMake = typeof mergedData.make === 'string' && mergedData.make.trim() ? mergedData.make.trim() : existing.make;
+  const nextModel = typeof mergedData.model === 'string' && mergedData.model.trim() ? mergedData.model.trim() : existing.model;
+  const nextYear = typeof mergedData.year === 'number' && Number.isFinite(mergedData.year) ? Math.round(mergedData.year) : existing.year;
+  const nextTrim = typeof mergedData.trim === 'string' ? mergedData.trim.trim() || null : existing.trim;
+  const nextMileage = typeof mergedData.mileageKm === 'number' && Number.isFinite(mergedData.mileageKm) ? Math.round(mergedData.mileageKm) : existing.mileage_km;
+  const nextPower = typeof mergedData.powerHp === 'number' && Number.isFinite(mergedData.powerHp) ? Math.round(mergedData.powerHp) : existing.power_hp;
+  const nextWeight = typeof mergedData.weightKg === 'number' && Number.isFinite(mergedData.weightKg) ? Math.round(mergedData.weightKg) : existing.weight_kg;
+  const nextColorHex = typeof mergedData.colorHex === 'string' ? mergedData.colorHex : existing.color_hex;
+  const nextLocation = typeof mergedData.location === 'string' && mergedData.location.trim() ? mergedData.location.trim() : existing.location;
+  const serializedData = JSON.stringify(mergedData);
+
+  if (nextStatus === 'active' && existing.status !== 'active') {
+    // Atomic conditional update prevents concurrent reactivation from bypassing max_car_slots
+    const updateRes = await c.env.DB.prepare(
+      `UPDATE cars SET
+        status = ?,
+        price_eur = ?,
+        mileage_km = ?,
+        make = ?,
+        model = ?,
+        year = ?,
+        trim = ?,
+        power_hp = ?,
+        weight_kg = ?,
+        color_hex = ?,
+        location = ?,
+        data_json = ?,
+        updated_at = datetime('now')
+       WHERE id = ? AND tenant_id = ? AND status = ?
+         AND (SELECT subscription_status FROM tenants WHERE id = ?) IN ('active', 'trialing')
+         AND (SELECT COUNT(*) FROM cars WHERE tenant_id = ? AND status = 'active') < (SELECT max_car_slots FROM tenants WHERE id = ?)`,
     )
-    .run();
+      .bind(
+        nextStatus,
+        priceResult.priceEur,
+        nextMileage,
+        nextMake,
+        nextModel,
+        nextYear,
+        nextTrim,
+        nextPower,
+        nextWeight,
+        nextColorHex,
+        nextLocation,
+        serializedData,
+        existing.id,
+        tenant.id,
+        existing.status,
+        tenant.id,
+        tenant.id,
+        tenant.id,
+      )
+      .run();
+
+    if (!updateRes.meta.changes) {
+      const [latestTenant, countRow, latestCar] = await Promise.all([
+        c.env.DB.prepare('SELECT subscription_status, max_car_slots FROM tenants WHERE id = ?')
+          .bind(tenant.id)
+          .first<Pick<TenantRow, 'subscription_status' | 'max_car_slots'>>(),
+        c.env.DB.prepare("SELECT COUNT(*) as activeCount FROM cars WHERE tenant_id = ? AND status = 'active'")
+          .bind(tenant.id)
+          .first<{ activeCount: number }>(),
+        c.env.DB.prepare('SELECT status FROM cars WHERE id = ? AND tenant_id = ?')
+          .bind(existing.id, tenant.id)
+          .first<Pick<CarRow, 'status'>>(),
+      ]);
+
+      if (!latestTenant) return c.json({ error: 'tenant_not_found' }, 404);
+
+      const slotCheck = evaluateSlotAllowance(
+        latestTenant.subscription_status,
+        countRow?.activeCount ?? 0,
+        latestTenant.max_car_slots,
+        'active',
+        false,
+      );
+      if (slotCheck.allowed) {
+        if (!latestCar || latestCar.status === 'deleted') {
+          return c.json({ error: 'car_not_found' }, 404);
+        }
+        return c.json(
+          {
+            error: 'status_conflict',
+            message: 'Vehicle status changed concurrently. Please refresh and try again.',
+            currentStatus: latestCar.status,
+          },
+          409,
+        );
+      }
+      return c.json(
+        {
+          error: slotCheck.reason ?? 'slot_limit_reached',
+          message:
+            slotCheck.reason === 'subscription_inactive'
+              ? 'Your subscription is not active. Please update billing to reactivate vehicles.'
+              : `Cannot reactivate car: active slot limit reached (${slotCheck.activeSlots}/${slotCheck.maxSlots}).`,
+          activeSlots: slotCheck.activeSlots,
+          maxSlots: slotCheck.maxSlots,
+        },
+        403,
+      );
+    }
+  } else {
+    const updateRes = await c.env.DB.prepare(
+      `UPDATE cars SET
+        status = ?,
+        price_eur = ?,
+        mileage_km = ?,
+        make = ?,
+        model = ?,
+        year = ?,
+        trim = ?,
+        power_hp = ?,
+        weight_kg = ?,
+        color_hex = ?,
+        location = ?,
+        data_json = ?,
+        updated_at = datetime('now')
+       WHERE id = ? AND tenant_id = ? AND status != 'deleted'`,
+    )
+      .bind(
+        nextStatus,
+        priceResult.priceEur,
+        nextMileage,
+        nextMake,
+        nextModel,
+        nextYear,
+        nextTrim,
+        nextPower,
+        nextWeight,
+        nextColorHex,
+        nextLocation,
+        serializedData,
+        existing.id,
+        tenant.id,
+      )
+      .run();
+
+    if (!updateRes.meta.changes) {
+      return c.json({ error: 'car_not_found' }, 404);
+    }
+  }
 
   return c.json({
     ok: true,
@@ -525,12 +985,15 @@ dealerRoutes.patch('/cars/:id', async (c) => {
  */
 dealerRoutes.delete('/cars/:id', async (c) => {
   const session = c.get('session')!;
+  if (!canAccessDealerVehicleEndpoint(session.role)) {
+    return c.json({ error: 'forbidden', message: 'Dealer portal access required.' }, 403);
+  }
   const carKey = c.req.param('id');
 
   const result = await c.env.DB.prepare(
     `UPDATE cars
      SET status = 'deleted', deleted_at = datetime('now'), updated_at = datetime('now')
-     WHERE tenant_id = ? AND (id = ? OR slug = ?)`,
+     WHERE tenant_id = ? AND (id = ? OR slug = ?) AND status != 'deleted'`,
   )
     .bind(session.tenantId, carKey, carKey)
     .run();
@@ -553,21 +1016,18 @@ dealerRoutes.patch('/branding', async (c) => {
 
   const body = await c.req
     .json<{
-      name?: string;
-      logoUrl?: string;
-      accentColor?: string;
-      ctaLabel?: string;
-      ctaUrl?: string;
-      allowedDomains?: string[];
+      name?: unknown;
+      logoUrl?: unknown;
+      accentColor?: unknown;
+      ctaLabel?: unknown;
+      ctaUrl?: unknown;
+      allowedDomains?: unknown;
     }>()
-    .catch(() => ({
-      name: undefined,
-      logoUrl: undefined,
-      accentColor: undefined,
-      ctaLabel: undefined,
-      ctaUrl: undefined,
-      allowedDomains: undefined,
-    }));
+    .catch(() => null);
+
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return c.json({ error: 'invalid_payload', message: 'Invalid JSON request body.' }, 400);
+  }
 
   const existing = await c.env.DB.prepare('SELECT * FROM tenants WHERE id = ?')
     .bind(session.tenantId)
@@ -575,13 +1035,50 @@ dealerRoutes.patch('/branding', async (c) => {
 
   if (!existing) return c.json({ error: 'tenant_not_found' }, 404);
 
+  const safeName =
+    typeof body.name === 'string' && body.name.trim()
+      ? body.name.trim().slice(0, 120)
+      : existing.name;
+
+  let nextLogoUrl = existing.logo_url;
+  if (body.logoUrl !== undefined) {
+    if (body.logoUrl === null || (typeof body.logoUrl === 'string' && body.logoUrl.trim() === '')) {
+      nextLogoUrl = null;
+    } else {
+      const cleanLogo = sanitizeMediaUrl(body.logoUrl);
+      if (!cleanLogo) {
+        return c.json({ error: 'invalid_logo_url', message: 'Invalid logo URL.' }, 400);
+      }
+      nextLogoUrl = cleanLogo;
+    }
+  }
+
   const safeAccent =
-    body.accentColor && /^#[0-9a-fA-F]{6}$/.test(body.accentColor)
-      ? body.accentColor
+    typeof body.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.accentColor.trim())
+      ? body.accentColor.trim()
       : existing.accent_color;
+
+  const safeCtaLabel =
+    typeof body.ctaLabel === 'string' && body.ctaLabel.trim()
+      ? body.ctaLabel.trim().slice(0, 120)
+      : existing.cta_label;
+
+  let nextCtaUrl = existing.cta_url;
+  if (body.ctaUrl !== undefined) {
+    if (body.ctaUrl === null || (typeof body.ctaUrl === 'string' && body.ctaUrl.trim() === '')) {
+      nextCtaUrl = null;
+    } else {
+      const cleanCta = sanitizeCtaUrl(body.ctaUrl);
+      if (!cleanCta) {
+        return c.json({ error: 'invalid_cta_url', message: 'Invalid CTA URL.' }, 400);
+      }
+      nextCtaUrl = cleanCta;
+    }
+  }
+
   const safeDomains = Array.isArray(body.allowedDomains)
     ? sanitizeAllowedDomains(body.allowedDomains)
-    : (JSON.parse(existing.allowed_domains || '[]') as string[]);
+    : safeParseAllowedDomains(existing.allowed_domains);
 
   await c.env.DB.prepare(
     `UPDATE tenants SET
@@ -595,11 +1092,11 @@ dealerRoutes.patch('/branding', async (c) => {
      WHERE id = ?`,
   )
     .bind(
-      body.name?.trim() || existing.name,
-      body.logoUrl !== undefined ? body.logoUrl.trim() || null : existing.logo_url,
+      safeName,
+      nextLogoUrl,
       safeAccent,
-      body.ctaLabel?.trim() || existing.cta_label,
-      body.ctaUrl !== undefined ? body.ctaUrl.trim() || null : existing.cta_url,
+      safeCtaLabel,
+      nextCtaUrl,
       JSON.stringify(safeDomains),
       existing.id,
     )
@@ -608,7 +1105,7 @@ dealerRoutes.patch('/branding', async (c) => {
   return c.json({
     ok: true,
     branding: {
-      name: body.name?.trim() || existing.name,
+      name: safeName,
       accentColor: safeAccent,
       allowedDomains: safeDomains,
     },
@@ -645,12 +1142,26 @@ dealerRoutes.post('/users', async (c) => {
   }
 
   const body = await c.req
-    .json<{ email?: string; role?: string }>()
+    .json<{ email?: unknown; role?: unknown }>()
     .catch(() => ({ email: undefined, role: undefined }));
 
-  const email = body.email?.trim().toLowerCase() ?? '';
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return c.json({ error: 'invalid_email', message: 'Please provide a valid email address.' }, 400);
+  }
+
+  if (isPrelaunchBlockedEmail(email)) {
+    return c.json(
+      {
+        error: 'prelaunch_email_blocked',
+        message: 'This email address is reserved and disabled until market launch.',
+      },
+      403,
+    );
+  }
+
+  if (body.role !== undefined && body.role !== 'customer' && body.role !== 'owner') {
+    return c.json({ error: 'invalid_role', message: 'Role must be owner or customer.' }, 400);
   }
 
   const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?')
@@ -667,9 +1178,20 @@ dealerRoutes.post('/users', async (c) => {
   const id = crypto.randomUUID();
   const role = body.role === 'owner' ? 'owner' : 'customer';
 
-  await c.env.DB.prepare('INSERT INTO users (id, tenant_id, email, role) VALUES (?, ?, ?, ?)')
-    .bind(id, session.tenantId, email, role)
-    .run();
+  try {
+    await c.env.DB.prepare('INSERT INTO users (id, tenant_id, email, role) VALUES (?, ?, ?, ?)')
+      .bind(id, session.tenantId, email, role)
+      .run();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('UNIQUE constraint failed')) {
+      return c.json(
+        { error: 'email_already_exists', message: 'This email is already registered.' },
+        409,
+      );
+    }
+    throw err;
+  }
 
   return c.json({ ok: true, id, email, role }, 201);
 });
@@ -695,7 +1217,7 @@ dealerRoutes.patch('/users/:id', async (c) => {
     );
   }
 
-  const body = await c.req.json<{ role?: string }>().catch(() => ({ role: undefined }));
+  const body = await c.req.json<{ role?: unknown }>().catch(() => ({ role: undefined }));
   if (body.role !== 'owner' && body.role !== 'customer') {
     return c.json({ error: 'invalid_role', message: 'Role must be owner or customer.' }, 400);
   }
@@ -735,9 +1257,23 @@ dealerRoutes.delete('/users/:id', async (c) => {
     );
   }
 
-  await c.env.DB.prepare('DELETE FROM users WHERE id = ? AND tenant_id = ?')
+  const targetUser = await c.env.DB.prepare(
+    'SELECT id, email FROM users WHERE id = ? AND tenant_id = ?',
+  )
     .bind(targetId, session.tenantId)
-    .run();
+    .first<{ id: string; email: string }>();
+
+  if (!targetUser) {
+    return c.json({ error: 'user_not_found' }, 404);
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM magic_links WHERE email = ?').bind(targetUser.email),
+    c.env.DB.prepare('DELETE FROM users WHERE id = ? AND tenant_id = ?').bind(
+      targetId,
+      session.tenantId,
+    ),
+  ]);
 
   return c.json({ ok: true });
 });

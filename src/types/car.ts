@@ -66,11 +66,38 @@ export interface CarExteriorConfig {
   previewFrameUrl?: string;
 }
 
+export interface InteriorCabinHotspot {
+  id: string;
+  /** Horizontal percentage (0-100) relative to the rendered photo */
+  x: number;
+  /** Vertical percentage (0-100) relative to the rendered photo */
+  y: number;
+  title: LocalizedText;
+  description: LocalizedText;
+}
+
+export interface InteriorCabinView {
+  id: string;
+  url: string;
+  label: LocalizedText;
+  hotspots?: InteriorCabinHotspot[];
+}
+
+export interface InteriorPanoramaBounds {
+  minYaw?: number;
+  maxYaw?: number;
+  minPitch?: number;
+  maxPitch?: number;
+  maxFov?: number;
+}
+
 export interface CarInteriorConfig {
   panoramaUrl: string;
   defaultYaw?: number;
   defaultPitch?: number;
   hotspots: InteriorHotspot[];
+  views?: InteriorCabinView[];
+  bounds?: InteriorPanoramaBounds;
 }
 
 export interface GalleryPhoto {
@@ -151,15 +178,30 @@ export function getFrameUrl(
   frameIndex1Based: number,
   preferMobile = false,
 ): string {
-  const safeIdx = Math.max(1, Math.min(exterior.frameCount, frameIndex1Based));
+  const count = Math.max(
+    1,
+    Math.floor(Number.isFinite(exterior.frameCount) ? exterior.frameCount : 1),
+  );
+  const rawIdx = Number.isFinite(frameIndex1Based) ? Math.round(frameIndex1Based) : 1;
+  const safeIdx = Math.max(1, Math.min(count, rawIdx));
   if (preferMobile && exterior.mobileFrameUrls && exterior.mobileFrameUrls.length > 0) {
-    return exterior.mobileFrameUrls[safeIdx - 1] ?? exterior.mobileFrameUrls[0];
+    return (
+      exterior.mobileFrameUrls[safeIdx - 1] ??
+      exterior.frameUrls?.[safeIdx - 1] ??
+      exterior.mobileFrameUrls[0] ??
+      ''
+    );
   }
   if (exterior.frameUrls && exterior.frameUrls.length > 0) {
-    return exterior.frameUrls[safeIdx - 1] ?? exterior.frameUrls[0];
+    return exterior.frameUrls[safeIdx - 1] ?? exterior.frameUrls[0] ?? '';
   }
-  const pad = exterior.padLength ?? 3;
+  const pad =
+    exterior.padLength != null && Number.isFinite(exterior.padLength)
+      ? Math.max(0, Math.floor(exterior.padLength))
+      : 3;
   const padded = String(safeIdx).padStart(pad, '0');
-  const pattern = preferMobile && exterior.mobileFramePattern ? exterior.mobileFramePattern : exterior.framePattern;
-  return pattern.replace('{index}', padded);
+  const pattern =
+    (preferMobile && exterior.mobileFramePattern ? exterior.mobileFramePattern : exterior.framePattern) ||
+    '';
+  return pattern.replaceAll('{index}', padded);
 }

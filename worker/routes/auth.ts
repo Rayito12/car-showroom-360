@@ -3,7 +3,8 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { Context, Next } from 'hono';
 import type { HonoVariables, TenantRow, UserRow, WorkerEnv } from '../types';
 import { randomToken, sha256Hex, signJwt, verifyJwt } from '../lib/crypto';
-import { rateLimitMiddleware } from '../middleware/rateLimit';
+import { checkRateLimit, rateLimitMiddleware } from '../middleware/rateLimit';
+import { isPrelaunchBlockedEmail } from '../middleware/security';
 
 const SESSION_COOKIE = 'cs360_session';
 const MAGIC_LINK_TTL_MINUTES = 15;
@@ -13,6 +14,16 @@ function getJwtSecret(env: WorkerEnv): string {
     throw new Error('JWT_SECRET is not configured');
   }
   return env.JWT_SECRET;
+}
+
+function safeParseAllowedDomains(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function requireAuth(
@@ -37,7 +48,7 @@ export async function requireAuth(
     .bind(session.sub)
     .first<UserRow>();
 
-  if (!dbUser) {
+  if (!dbUser || isPrelaunchBlockedEmail(dbUser.email)) {
     return c.json({ error: 'user_revoked', message: 'Your account access has been revoked.' }, 401);
   }
 
@@ -57,11 +68,72 @@ export const authRoutes = new Hono<{ Bindings: WorkerEnv; Variables: HonoVariabl
  * Generates a single-use 15-min passwordless login token and emails it via Resend API.
  */
 authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), async (c) => {
+  c.header('Cache-Control', 'no-store');
   const body = await c.req.json<{ email?: string }>().catch(() => ({ email: undefined }));
-  const email = body.email?.trim().toLowerCase();
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
 
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return c.json({ error: 'invalid_email', message: 'Please provide a valid email address.' }, 400);
+  }
+
+  // Per-email rate limit before DB user lookup prevents inbox bombing without leaking account existence
+  const emailKey = `auth-magic-link-email:${await sha256Hex(email)}`;
+  try {
+    const emailLimit = await checkRateLimit(c.env.DB, emailKey, 5, 900);
+    if (!emailLimit.allowed) {
+      c.header('Retry-After', String(emailLimit.retryAfterSec));
+      return c.json(
+        {
+          error: 'rate_limit_exceeded',
+          message: 'Too many requests. Please wait before trying again.',
+          retryAfterSec: emailLimit.retryAfterSec,
+        },
+        429,
+      );
+    }
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'magic_link_email_ratelimit_failed',
+        requestId: c.get('requestId'),
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return c.json(
+      {
+        error: 'rate_limiter_unavailable',
+        message: 'Service temporarily unavailable. Please try again shortly.',
+      },
+      503,
+    );
+  }
+
+  // Pre-launch guardrail: never generate or send magic links for blocked accounts
+  if (isPrelaunchBlockedEmail(email)) {
+    return c.json({
+      ok: true,
+      message: 'If this dealer email is registered, a magic sign-in link has been sent.',
+    });
+  }
+
+  const resendApiKey = c.env.RESEND_API_KEY || c.env.RESEND_API_KE;
+  if (!resendApiKey || !c.env.JWT_SECRET) {
+    console.log(
+      JSON.stringify({
+        level: 'warn',
+        event: 'magic_link_auth_not_configured',
+        hasResendKey: Boolean(resendApiKey),
+        hasJwtSecret: Boolean(c.env.JWT_SECRET),
+      }),
+    );
+    return c.json(
+      {
+        error: 'email_not_configured',
+        message: 'RESEND_API_KEY is not configured yet. Follow OPERATIONS.md to enable magic links.',
+      },
+      503,
+    );
   }
 
   const user = await c.env.DB.prepare('SELECT id, tenant_id, email, role FROM users WHERE email = ?')
@@ -76,6 +148,37 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
     });
   }
 
+  let baseUrl: string | null = null;
+  if (c.env.APP_BASE_URL) {
+    try {
+      const parsedBase = new URL(c.env.APP_BASE_URL);
+      if (parsedBase.protocol === 'https:' || parsedBase.protocol === 'http:') {
+        baseUrl = parsedBase.origin.replace(/\/$/, '');
+      }
+    } catch {
+      // Ignore malformed APP_BASE_URL and fall back to request origin
+    }
+    if (!baseUrl) {
+      console.warn(
+        JSON.stringify({
+          level: 'warn',
+          event: 'malformed_app_base_url',
+          requestId: c.get('requestId'),
+        }),
+      );
+    }
+  }
+  if (!baseUrl) {
+    try {
+      baseUrl = new URL(c.req.url).origin.replace(/\/$/, '');
+    } catch {
+      return c.json(
+        { error: 'server_misconfigured', message: 'Invalid application base URL.' },
+        500,
+      );
+    }
+  }
+
   const rawToken = randomToken(32);
   const tokenHash = await sha256Hex(rawToken);
   const linkId = crypto.randomUUID();
@@ -87,39 +190,23 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
     .bind(linkId, email, tokenHash, expiresAt)
     .run();
 
-  const baseUrl = (c.env.APP_BASE_URL || new URL(c.req.url).origin).replace(/\/$/, '');
   const verifyUrl = `${baseUrl}/api/auth/verify?token=${encodeURIComponent(rawToken)}`;
-
-  const resendApiKey = c.env.RESEND_API_KEY || c.env.RESEND_API_KE;
-  if (!resendApiKey) {
-    console.log(
-      JSON.stringify({
-        level: 'warn',
-        event: 'magic_link_resend_not_configured',
-        email,
-      }),
-    );
-    return c.json(
-      {
-        error: 'email_not_configured',
-        message: 'RESEND_API_KEY is not configured yet. Follow OPERATIONS.md to enable magic links.',
-      },
-      503,
-    );
-  }
-
   const fromAddress = c.env.RESEND_FROM_EMAIL || 'Showroom 360° <onboarding@resend.dev>';
-  const resendResp = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${resendApiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: fromAddress,
-      to: [email],
-      subject: 'Your Dealer Studio Sign-In Link (Valid 15 min)',
-      html: `
+
+  let resendResp: Response;
+  try {
+    resendResp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [email],
+        subject: 'Your Dealer Studio Sign-In Link (Valid 15 min)',
+        html: `
         <div style="font-family:sans-serif;background:#000;color:#fff;padding:32px;border-radius:12px;max-width:480px;margin:0 auto;">
           <h2 style="color:#c8a24f;margin-top:0;">Dealer Studio Sign-In</h2>
           <p style="color:#d4d4d8;line-height:1.6;">Click the button below to access your 360° Car Showroom studio. This link expires in ${MAGIC_LINK_TTL_MINUTES} minutes and can only be used once.</p>
@@ -129,15 +216,29 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
           <p style="color:#71717a;font-size:12px;">If you did not request this email, you can safely ignore it.</p>
         </div>
       `,
-    }),
-  });
+      }),
+    });
+  } catch (err) {
+    await c.env.DB.prepare('DELETE FROM magic_links WHERE id = ?').bind(linkId).run().catch(() => {});
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'resend_fetch_failed',
+        requestId: c.get('requestId'),
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return c.json({ error: 'email_send_failed', message: 'Could not send magic link email.' }, 502);
+  }
 
   if (!resendResp.ok) {
+    await c.env.DB.prepare('DELETE FROM magic_links WHERE id = ?').bind(linkId).run().catch(() => {});
     const errText = await resendResp.text().catch(() => 'unknown');
     console.error(
       JSON.stringify({
         level: 'error',
         event: 'resend_send_failed',
+        requestId: c.get('requestId'),
         status: resendResp.status,
         detail: errText.slice(0, 200),
       }),
@@ -155,10 +256,15 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
  * GET /api/auth/verify?token=...
  * Consumes single-use magic link, sets HttpOnly JWT cookie, and redirects to Dealer Studio.
  */
-authRoutes.get('/verify', async (c) => {
+authRoutes.get('/verify', rateLimitMiddleware('auth-verify', 20, 900), async (c) => {
+  c.header('Cache-Control', 'no-store');
   const token = c.req.query('token');
-  if (!token) {
+  if (!token || token.length < 16 || token.length > 256) {
     return c.json({ error: 'missing_token' }, 400);
+  }
+
+  if (!c.env.JWT_SECRET) {
+    return c.json({ error: 'server_misconfigured' }, 503);
   }
 
   const tokenHash = await sha256Hex(token);
@@ -168,22 +274,40 @@ authRoutes.get('/verify', async (c) => {
     .bind(tokenHash)
     .first<{ id: string; email: string; expires_at: string; used_at: string | null }>();
 
-  if (!link || link.used_at || new Date(link.expires_at).getTime() < Date.now()) {
+  const expiresMs = link ? new Date(link.expires_at).getTime() : Number.NaN;
+  if (!link || link.used_at || Number.isNaN(expiresMs) || expiresMs <= Date.now()) {
     return c.html(
       '<html><body style="background:#000;color:#fff;font-family:sans-serif;padding:40px;text-align:center;"><h2>Sign-in link expired or already used</h2><p><a href="/?staff=1" style="color:#c8a24f;">Request a new magic link</a></p></body></html>',
       400,
     );
   }
 
-  await c.env.DB.prepare("UPDATE magic_links SET used_at = datetime('now') WHERE id = ?")
+  if (isPrelaunchBlockedEmail(link.email)) {
+    return c.html(
+      '<html><body style="background:#000;color:#fff;font-family:sans-serif;padding:40px;text-align:center;"><h2>Account access disabled</h2><p><a href="/?staff=1" style="color:#c8a24f;">Return to login</a></p></body></html>',
+      403,
+    );
+  }
+
+  // Atomic single-use update prevents concurrent replay of the same magic link token
+  const consumeResult = await c.env.DB.prepare(
+    "UPDATE magic_links SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL",
+  )
     .bind(link.id)
     .run();
+
+  if (!consumeResult.meta.changes) {
+    return c.html(
+      '<html><body style="background:#000;color:#fff;font-family:sans-serif;padding:40px;text-align:center;"><h2>Sign-in link expired or already used</h2><p><a href="/?staff=1" style="color:#c8a24f;">Request a new magic link</a></p></body></html>',
+      400,
+    );
+  }
 
   const user = await c.env.DB.prepare('SELECT id, tenant_id, email, role FROM users WHERE email = ?')
     .bind(link.email)
     .first<UserRow>();
 
-  if (!user) {
+  if (!user || isPrelaunchBlockedEmail(user.email)) {
     return c.json({ error: 'user_not_found' }, 404);
   }
 
@@ -213,6 +337,7 @@ authRoutes.get('/verify', async (c) => {
  * GET /api/auth/me
  */
 authRoutes.get('/me', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store');
   const session = c.get('session')!;
   const tenant = await c.env.DB.prepare('SELECT * FROM tenants WHERE id = ?')
     .bind(session.tenantId)
@@ -242,7 +367,7 @@ authRoutes.get('/me', requireAuth, async (c) => {
       accentColor: tenant.accent_color,
       ctaLabel: tenant.cta_label,
       ctaUrl: tenant.cta_url,
-      allowedDomains: JSON.parse(tenant.allowed_domains || '[]') as string[],
+      allowedDomains: safeParseAllowedDomains(tenant.allowed_domains),
       subscriptionStatus: tenant.subscription_status,
       maxCarSlots: tenant.max_car_slots,
       activeSlots: slotRow?.activeCount ?? 0,
@@ -254,6 +379,13 @@ authRoutes.get('/me', requireAuth, async (c) => {
  * POST /api/auth/logout
  */
 authRoutes.post('/logout', (c) => {
-  deleteCookie(c, SESSION_COOKIE, { path: '/' });
+  c.header('Cache-Control', 'no-store');
+  const isSecure = new URL(c.req.url).protocol === 'https:';
+  deleteCookie(c, SESSION_COOKIE, {
+    path: '/',
+    httpOnly: true,
+    secure: isSecure,
+    sameSite: 'Lax',
+  });
   return c.json({ ok: true });
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import {
   AlertCircle,
@@ -9,6 +9,7 @@ import {
   HardDrive,
   Link as LinkIcon,
   PlusCircle,
+  RotateCcw,
   Terminal,
   Trash2,
   Upload,
@@ -16,8 +17,14 @@ import {
 import { isOwnerRole, type CarConfig, type ExteriorHotspot } from '../types/car';
 import { useI18n } from '../i18n/I18nContext';
 import { normalizeCloudImageUrl, normalizeCloudImageUrls } from '../utils/cloudImport';
-import { openGoogleDrivePicker } from '../utils/googleDrivePicker';
-import { processImageForShowroom, uploadBlobToR2 } from '../utils/imageProcessor';
+import { clearGoogleDriveTokenCache, openGoogleDrivePicker } from '../utils/googleDrivePicker';
+import {
+  processImageForShowroom,
+  revokeBlobUrls,
+  revokeProcessedImageVariants,
+  uploadBlobToR2,
+  type ProcessedImageVariants,
+} from '../utils/imageProcessor';
 import { DealerSaaSPanel, type DealerSessionResponse } from './DealerSaaSPanel';
 
 type ChecklistCategoryId = 'exterior' | 'interior' | 'engine' | 'trunk' | 'wheel' | 'condition';
@@ -27,8 +34,29 @@ interface UploadedAsset {
   label: string;
   urls: string[];
   mobileUrls?: string[];
+  previewUrls?: Array<string | undefined>;
   previewUrl?: string;
   files?: File[];
+  desktopBlobs?: Blob[];
+  mimeType?: string;
+  detectedInteriorMode?: 'panorama' | 'cabin-views';
+}
+
+interface FailedUploadBatch {
+  files: File[];
+  source: 'device' | 'cloud';
+  failedIndex: number;
+  completedCount: number;
+}
+
+interface CachedR2Frame {
+  desktop: string;
+  mobile?: string;
+  preview?: string;
+  mimeType?: string;
+  desktopBlob?: Blob;
+  detectedInteriorMode?: 'panorama' | 'cabin-views';
+  totalKb: number;
 }
 
 interface WorkerUploadStudioProps {
@@ -39,12 +67,75 @@ interface WorkerUploadStudioProps {
 
 const CHECKLIST_ORDER: { id: ChecklistCategoryId; required: boolean; multiple?: boolean }[] = [
   { id: 'exterior', required: true, multiple: true },
-  { id: 'interior', required: true },
+  { id: 'interior', required: true, multiple: true },
   { id: 'engine', required: true },
   { id: 'trunk', required: true },
   { id: 'wheel', required: true },
   { id: 'condition', required: false },
 ];
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+async function readJsonSafe<T>(res: Response): Promise<T | null> {
+  const ct = res.headers?.get?.('content-type') ?? '';
+  if (ct && !ct.toLowerCase().includes('application/json')) {
+    return null;
+  }
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function getFileSignature(index: number, file: File): string {
+  return `${index}:${file.name}:${file.size}:${file.lastModified}`;
+}
+
+function extForMime(mime?: string, fallbackFile?: File): string {
+  if (mime === 'image/webp') return 'webp';
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/jpeg') return 'jpg';
+  const ext = fallbackFile?.name.split('.').pop()?.toLowerCase();
+  if (ext && /^(webp|jpe?g|png)$/.test(ext)) {
+    return ext === 'jpeg' ? 'jpg' : ext;
+  }
+  return 'jpg';
+}
+
+function getEnvGoogleConfig(): { apiKey: string; clientId: string } {
+  return {
+    apiKey: import.meta.env.VITE_GOOGLE_API_KEY ?? '',
+    clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '',
+  };
+}
+
+function collectAssetUrls(asset?: UploadedAsset): string[] {
+  if (!asset) return [];
+  return [
+    ...asset.urls,
+    ...(asset.mobileUrls ?? []),
+    ...(asset.previewUrls ?? []),
+    asset.previewUrl,
+  ].filter((u): u is string => typeof u === 'string' && u.startsWith('blob:'));
+}
+
+function carHasBlobUrls(car: CarConfig): boolean {
+  const candidates: Array<string | undefined> = [
+    car.heroFrame,
+    car.exterior.previewFrameUrl,
+    ...(car.exterior.frameUrls ?? []),
+    ...(car.exterior.mobileFrameUrls ?? []),
+    car.interior.panoramaUrl,
+    ...(car.interior.views?.map((v) => v.url) ?? []),
+    ...car.hotspots.map((hs) => hs.image),
+  ];
+  return candidates.some((u) => typeof u === 'string' && u.startsWith('blob:'));
+}
 
 export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   onAddCar,
@@ -56,10 +147,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   // Vehicle metadata fields (including Car Color in EN & ES + swatch)
   const [make, setMake] = useState('Porsche');
   const [model, setModel] = useState('911 Carrera S');
-  const [year, setYear] = useState(2025);
-  const [priceEur, setPriceEur] = useState(128500);
-  const [mileageKm, setMileageKm] = useState(8400);
-  const [powerHp, setPowerHp] = useState(450);
+  const [yearStr, setYearStr] = useState('2025');
+  const [priceEurStr, setPriceEurStr] = useState('128500');
+  const [mileageKmStr, setMileageKmStr] = useState('8400');
+  const [powerHpStr, setPowerHpStr] = useState('450');
   const [colorEn, setColorEn] = useState('GT Silver Metallic');
   const [colorEs, setColorEs] = useState('Plata GT Metalizado');
   const [colorHex, setColorHex] = useState('#9CA3AF');
@@ -78,41 +169,98 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const [assets, setAssets] = useState<Partial<Record<ChecklistCategoryId, UploadedAsset>>>({});
   const [cloudInputs, setCloudInputs] = useState<Partial<Record<ChecklistCategoryId, string>>>({});
   const [cloudErrors, setCloudErrors] = useState<Partial<Record<ChecklistCategoryId, string>>>({});
+  const [failedBatches, setFailedBatches] = useState<
+    Partial<Record<ChecklistCategoryId, FailedUploadBatch>>
+  >({});
   const [showPickerHint, setShowPickerHint] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [processingCat, setProcessingCat] = useState<ChecklistCategoryId | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const [processingCats, setProcessingCats] = useState<Partial<Record<ChecklistCategoryId, boolean>>>(
+    {},
+  );
   const [pickingCat, setPickingCat] = useState<ChecklistCategoryId | null>(null);
   const [authSession, setAuthSession] = useState<DealerSessionResponse | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [publishError, setPublishError] = useState<string | null>(null);
-  const [googleConfig, setGoogleConfig] = useState<{ apiKey: string; clientId: string }>(() => ({
-    apiKey: import.meta.env.VITE_GOOGLE_API_KEY ?? '',
-    clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '',
-  }));
+  const [googleConfig, setGoogleConfig] = useState<{ apiKey: string; clientId: string }>(
+    getEnvGoogleConfig,
+  );
+
+  // Lifecycle, cancellation & memory management refs
+  const mountedRef = useRef(true);
+  const assetsRef = useRef(assets);
+  assetsRef.current = assets;
+  const publishedBlobUrlsRef = useRef<Set<string>>(new Set());
+  const categoryControllersRef = useRef<Partial<Record<ChecklistCategoryId, AbortController>>>({});
+  const pickerControllerRef = useRef<AbortController | null>(null);
+  const publishControllerRef = useRef<AbortController | null>(null);
+  const r2BatchCacheRef = useRef<Partial<Record<ChecklistCategoryId, Map<string, CachedR2Frame>>>>(
+    {},
+  );
+  const pickingRef = useRef(false);
+  const publishingRef = useRef(false);
+  const exportingRef = useRef(false);
 
   const cloudTenant = authSession?.tenant ?? null;
-  const isOwner = !authSession || isOwnerRole(authSession.user.role);
+  // Strictly require an authenticated owner role for owner-only tools (ZIP/CLI/setup hints)
+  const isOwner = isOwnerRole(authSession?.user.role);
   const hasGoogleCreds = Boolean(googleConfig.apiKey && googleConfig.clientId);
+  const isAnyProcessing = Object.values(processingCats).some(Boolean);
+
+  const revokeUnusedAssetUrls = useCallback((asset?: UploadedAsset) => {
+    const urls = collectAssetUrls(asset).filter((u) => !publishedBlobUrlsRef.current.has(u));
+    revokeBlobUrls(urls);
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const categoryControllers = categoryControllersRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const ctrl of Object.values(categoryControllers)) {
+        ctrl?.abort();
+      }
+      pickerControllerRef.current?.abort();
+      publishControllerRef.current?.abort();
+
+      for (const catAsset of Object.values(assetsRef.current)) {
+        revokeUnusedAssetUrls(catAsset);
+      }
+    };
+  }, [revokeUnusedAssetUrls]);
 
   const handleAuthChange = useCallback((nextSession: DealerSessionResponse | null) => {
     setAuthSession(nextSession);
   }, []);
 
   useEffect(() => {
-    if (!authSession) return;
-    let cancelled = false;
-    fetch('/api/dealer/config', { credentials: 'include' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { googleApiKey?: string; googleClientId?: string } | null) => {
-        if (cancelled || !data) return;
-        setGoogleConfig((prev) => ({
-          apiKey: data.googleApiKey?.trim() || prev.apiKey,
-          clientId: data.googleClientId?.trim() || prev.clientId,
-        }));
+    if (!authSession) {
+      setGoogleConfig(getEnvGoogleConfig());
+      setShowPickerHint(false);
+      r2BatchCacheRef.current = {};
+      setFailedBatches({});
+      clearGoogleDriveTokenCache();
+      return;
+    }
+
+    const controller = new AbortController();
+    fetch('/api/dealer/config', { credentials: 'include', signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return readJsonSafe<{ googleApiKey?: string; googleClientId?: string }>(res);
+      })
+      .then((data) => {
+        if (controller.signal.aborted || !mountedRef.current || !data) return;
+        const envCfg = getEnvGoogleConfig();
+        setGoogleConfig({
+          apiKey: data.googleApiKey?.trim() || envCfg.apiKey,
+          clientId: data.googleClientId?.trim() || envCfg.clientId,
+        });
       })
       .catch(() => {});
+
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [authSession?.user.id]);
 
@@ -121,76 +269,226 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const missingCount = requiredCats.length - completedRequired;
   const progressPct = Math.round((completedRequired / requiredCats.length) * 100);
 
+  const buildDraftSlug = () => {
+    const base = `${make}-${model}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '');
+    return base || 'showroom-vehicle';
+  };
+
   const processUploadedFiles = async (
     catId: ChecklistCategoryId,
     files: File[],
     source: 'device' | 'cloud',
+    isRetry = false,
   ) => {
     if (files.length === 0) return;
-    setProcessingCat(catId);
+
+    categoryControllersRef.current[catId]?.abort();
+    const controller = new AbortController();
+    categoryControllersRef.current[catId] = controller;
+
+    if (!isRetry) {
+      r2BatchCacheRef.current[catId] = new Map();
+    } else if (!r2BatchCacheRef.current[catId]) {
+      r2BatchCacheRef.current[catId] = new Map();
+    }
+
+    setProcessingCats((prev) => ({ ...prev, [catId]: true }));
     setCloudErrors((prev) => ({ ...prev, [catId]: undefined }));
+    setFailedBatches((prev) => ({ ...prev, [catId]: undefined }));
+
+    const createdVariants: ProcessedImageVariants[] = [];
+    const sortedFiles = [...files].sort((a, b) => a.name.localeCompare(b.name));
+    const role = catId === 'exterior' ? 'exterior' : catId === 'interior' ? 'interior' : 'detail';
+    const draftCarId = buildDraftSlug();
+    const batchCache = r2BatchCacheRef.current[catId]!;
+
+    const desktopUrls: string[] = [];
+    const mobileUrls: string[] = [];
+    const previewUrls: Array<string | undefined> = [];
+    const desktopBlobs: Blob[] = [];
+    const forceRectilinearInterior = catId === 'interior' && sortedFiles.length > 1;
+    let resolvedMimeType: string | undefined;
+    let detectedInteriorMode: 'panorama' | 'cabin-views' | undefined = forceRectilinearInterior
+      ? 'cabin-views'
+      : undefined;
+    let totalOptimizedKb = 0;
+    let currentFrameIndex = 0;
 
     try {
-      const sortedFiles = [...files].sort((a, b) => a.name.localeCompare(b.name));
-      const role = catId === 'exterior' ? 'exterior' : catId === 'interior' ? 'interior' : 'detail';
-      const draftCarId = `${make}-${model}`.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-
-      const desktopUrls: string[] = [];
-      const mobileUrls: string[] = [];
-      let previewUrl: string | undefined;
-      let totalOptimizedKb = 0;
-
       for (let i = 0; i < sortedFiles.length; i++) {
-        const file = sortedFiles[i];
-        const processed = await processImageForShowroom(file, role, catId === 'exterior' && i === 0);
-        totalOptimizedKb += Math.round(processed.desktopBytes / 1024);
+        currentFrameIndex = i;
+        if (controller.signal.aborted) {
+          throw new DOMException('Upload aborted', 'AbortError');
+        }
 
-        // If signed into D1/R2 dealer session, upload optimized WebP directly to R2
+        const file = sortedFiles[i];
+        const sig = getFileSignature(i, file);
+        const cached = batchCache.get(sig);
+
+        if (cloudTenant && cached) {
+          desktopUrls.push(cached.desktop);
+          if (cached.mobile) mobileUrls.push(cached.mobile);
+          previewUrls.push(cached.preview);
+          if (cached.desktopBlob) desktopBlobs.push(cached.desktopBlob);
+          if (cached.mimeType && !resolvedMimeType) resolvedMimeType = cached.mimeType;
+          if (cached.detectedInteriorMode && !detectedInteriorMode) {
+            detectedInteriorMode = cached.detectedInteriorMode;
+          }
+          totalOptimizedKb += cached.totalKb;
+          continue;
+        }
+
+        const processed = await processImageForShowroom(
+          file,
+          role,
+          catId === 'exterior',
+          controller.signal,
+          forceRectilinearInterior,
+        );
+        createdVariants.push(processed);
+
+        const frameKb = Math.round(processed.desktopBytes / 1024);
+        totalOptimizedKb += frameKb;
+        if (!resolvedMimeType) resolvedMimeType = processed.mimeType;
+        if (processed.detectedInteriorMode && !detectedInteriorMode) {
+          detectedInteriorMode = processed.detectedInteriorMode;
+        }
+        desktopBlobs.push(processed.desktopBlob);
+
         let finalDesktop = processed.desktopUrl;
         let finalMobile = processed.mobileUrl;
         let finalPreview = processed.previewUrl;
 
         if (cloudTenant) {
-          const r2Desktop = await uploadBlobToR2(processed.desktopBlob, draftCarId, `${catId}-${i + 1}-desktop.webp`);
-          if (r2Desktop) finalDesktop = r2Desktop;
-          if (processed.mobileBlob) {
-            const r2Mobile = await uploadBlobToR2(processed.mobileBlob, draftCarId, `${catId}-${i + 1}-mobile.webp`);
-            if (r2Mobile) finalMobile = r2Mobile;
-          }
-          if (processed.previewBlob) {
-            const r2Preview = await uploadBlobToR2(processed.previewBlob, draftCarId, `${catId}-preview.webp`);
-            if (r2Preview) finalPreview = r2Preview;
+          const uploadExt = processed.mimeType === 'image/jpeg' ? 'jpg' : 'webp';
+          const r2Desktop = await uploadBlobToR2(
+            processed.desktopBlob,
+            draftCarId,
+            `${catId}-${i + 1}-desktop.${uploadExt}`,
+            { signal: controller.signal, throwOnError: true },
+          );
+          if (r2Desktop) {
+            revokeBlobUrls([processed.desktopUrl]);
+            finalDesktop = r2Desktop;
+
+            if (processed.mobileBlob) {
+              const r2Mobile = await uploadBlobToR2(
+                processed.mobileBlob,
+                draftCarId,
+                `${catId}-${i + 1}-mobile.${uploadExt}`,
+                { signal: controller.signal, throwOnError: true },
+              );
+              if (r2Mobile) {
+                revokeBlobUrls([processed.mobileUrl]);
+                finalMobile = r2Mobile;
+              }
+            }
+
+            if (processed.previewBlob) {
+              const r2Preview = await uploadBlobToR2(
+                processed.previewBlob,
+                draftCarId,
+                `${catId}-${i + 1}-preview.${uploadExt}`,
+                { signal: controller.signal, throwOnError: true },
+              );
+              if (r2Preview) {
+                revokeBlobUrls([processed.previewUrl]);
+                finalPreview = r2Preview;
+              }
+            }
+
+            batchCache.set(sig, {
+              desktop: finalDesktop,
+              mobile: finalMobile,
+              preview: finalPreview,
+              mimeType: processed.mimeType,
+              desktopBlob: processed.desktopBlob,
+              detectedInteriorMode: processed.detectedInteriorMode,
+              totalKb: frameKb,
+            });
           }
         }
 
         desktopUrls.push(finalDesktop);
         if (finalMobile) mobileUrls.push(finalMobile);
-        if (finalPreview) previewUrl = finalPreview;
+        previewUrls.push(finalPreview);
       }
+
+      if (controller.signal.aborted || !mountedRef.current) {
+        for (const variant of createdVariants) {
+          revokeProcessedImageVariants(variant);
+        }
+        return;
+      }
+
+      delete r2BatchCacheRef.current[catId];
 
       const label =
         sortedFiles.length === 1
-          ? `${sortedFiles[0].name} → WebP (${Math.max(1, totalOptimizedKb)} KB)`
-          : `${sortedFiles.length} WebP frames (${Math.max(1, totalOptimizedKb)} KB total)`;
+          ? `${sortedFiles[0].name} → ${resolvedMimeType === 'image/jpeg' ? 'JPEG' : 'WebP'} (${Math.max(1, totalOptimizedKb)} KB)`
+          : `${sortedFiles.length} ${resolvedMimeType === 'image/jpeg' ? 'JPEG' : 'WebP'} frames (${Math.max(1, totalOptimizedKb)} KB total)`;
 
-      setAssets((prev) => ({
-        ...prev,
-        [catId]: {
-          source,
-          label,
-          urls: desktopUrls,
-          mobileUrls: mobileUrls.length > 0 ? mobileUrls : undefined,
-          previewUrl,
-          files: sortedFiles,
-        },
-      }));
+      const nextAsset: UploadedAsset = {
+        source,
+        label,
+        urls: desktopUrls,
+        mobileUrls: mobileUrls.length > 0 ? mobileUrls : undefined,
+        previewUrls: previewUrls.some(Boolean) ? previewUrls : undefined,
+        previewUrl: previewUrls[0],
+        files: sortedFiles,
+        desktopBlobs,
+        mimeType: resolvedMimeType,
+        detectedInteriorMode: catId === 'interior' ? detectedInteriorMode : undefined,
+      };
+
+      setAssets((prev) => {
+        const previousAsset = prev[catId];
+        if (previousAsset) {
+          revokeUnusedAssetUrls(previousAsset);
+        }
+        return {
+          ...prev,
+          [catId]: nextAsset,
+        };
+      });
     } catch (err) {
-      setCloudErrors((prev) => ({
-        ...prev,
-        [catId]: err instanceof Error ? err.message : 'Image optimization failed.',
-      }));
+      for (const variant of createdVariants) {
+        revokeProcessedImageVariants(variant);
+      }
+      if (isAbortError(err) || controller.signal.aborted || !mountedRef.current) {
+        return;
+      }
+
+      const baseMsg = err instanceof Error ? err.message : 'Image optimization failed.';
+      if (cloudTenant && sortedFiles.length > 1) {
+        const completedCount = batchCache.size;
+        setFailedBatches((prev) => ({
+          ...prev,
+          [catId]: {
+            files: sortedFiles,
+            source,
+            failedIndex: currentFrameIndex,
+            completedCount,
+          },
+        }));
+        const detail =
+          locale === 'es-ES'
+            ? `Error en el fotograma ${currentFrameIndex + 1}/${sortedFiles.length} (${completedCount} guardado(s)). ${baseMsg}`
+            : `Failed on frame ${currentFrameIndex + 1}/${sortedFiles.length} (${completedCount} saved). ${baseMsg}`;
+        setCloudErrors((prev) => ({ ...prev, [catId]: detail }));
+      } else {
+        setCloudErrors((prev) => ({ ...prev, [catId]: baseMsg }));
+      }
     } finally {
-      setProcessingCat(null);
+      if (categoryControllersRef.current[catId] === controller) {
+        delete categoryControllersRef.current[catId];
+      }
+      if (mountedRef.current) {
+        setProcessingCats((prev) => ({ ...prev, [catId]: false }));
+      }
     }
   };
 
@@ -199,15 +497,25 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
     await processUploadedFiles(catId, Array.from(fileList), 'device');
   };
 
+  const handleRetryFailedUpload = async (catId: ChecklistCategoryId) => {
+    const failed = failedBatches[catId];
+    if (!failed || processingCats[catId] || pickingCat) return;
+    await processUploadedFiles(catId, failed.files, failed.source, true);
+  };
+
   const handleCloudAttach = (catId: ChecklistCategoryId) => {
+    if (processingCats[catId] || pickingCat === catId) return;
     const raw = (cloudInputs[catId] ?? '').trim();
 
-    if (catId === 'exterior') {
+    if (catId === 'exterior' || catId === 'interior') {
       const normalizedList = normalizeCloudImageUrls(raw);
       if (normalizedList.length === 0) {
         setCloudErrors((prev) => ({
           ...prev,
-          [catId]: 'Invalid URL. Paste Google Drive share link(s) or HTTPS image URL(s).',
+          [catId]:
+            locale === 'es-ES'
+              ? 'URL no válida. Pega enlace(s) de Google Drive o URL(s) HTTPS de imagen.'
+              : 'Invalid URL. Paste Google Drive share link(s) or HTTPS image URL(s).',
         }));
         return;
       }
@@ -215,16 +523,23 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
       const label =
         normalizedList.length === 1
           ? normalizedList[0].label
-          : `${normalizedList.length} Google Drive / Cloud frames`;
+          : `${normalizedList.length} Google Drive / Cloud ${catId === 'interior' ? 'cabin photos' : 'frames'}`;
 
-      setAssets((prev) => ({
-        ...prev,
-        [catId]: {
-          source: 'cloud',
-          label,
-          urls: normalizedList.map((item) => item.resolvedUrl),
-        },
-      }));
+      delete r2BatchCacheRef.current[catId];
+      setFailedBatches((prev) => ({ ...prev, [catId]: undefined }));
+      setAssets((prev) => {
+        if (prev[catId]) revokeUnusedAssetUrls(prev[catId]);
+        return {
+          ...prev,
+          [catId]: {
+            source: 'cloud',
+            label,
+            urls: normalizedList.map((item) => item.resolvedUrl),
+            detectedInteriorMode:
+              catId === 'interior' && normalizedList.length > 1 ? 'cabin-views' : undefined,
+          },
+        };
+      });
       setCloudInputs((prev) => ({ ...prev, [catId]: '' }));
       setCloudErrors((prev) => ({ ...prev, [catId]: undefined }));
       return;
@@ -234,30 +549,45 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
     if (!normalized) {
       setCloudErrors((prev) => ({
         ...prev,
-        [catId]: 'Invalid URL. Paste a Google Drive share link or HTTPS image URL.',
+        [catId]:
+          locale === 'es-ES'
+            ? 'URL no válida. Pega un enlace de Google Drive o URL HTTPS de imagen.'
+            : 'Invalid URL. Paste a Google Drive share link or HTTPS image URL.',
       }));
       return;
     }
 
-    setAssets((prev) => ({
-      ...prev,
-      [catId]: {
-        source: 'cloud',
-        label: normalized.label,
-        urls: [normalized.resolvedUrl],
-      },
-    }));
+    delete r2BatchCacheRef.current[catId];
+    setFailedBatches((prev) => ({ ...prev, [catId]: undefined }));
+    setAssets((prev) => {
+      if (prev[catId]) revokeUnusedAssetUrls(prev[catId]);
+      return {
+        ...prev,
+        [catId]: {
+          source: 'cloud',
+          label: normalized.label,
+          urls: [normalized.resolvedUrl],
+        },
+      };
+    });
     setCloudInputs((prev) => ({ ...prev, [catId]: '' }));
     setCloudErrors((prev) => ({ ...prev, [catId]: undefined }));
   };
 
   const handleGooglePickerClick = async (catId: ChecklistCategoryId) => {
+    if (pickingRef.current || processingCats[catId]) return;
+
     if (!hasGoogleCreds) {
       if (isOwner) {
         setShowPickerHint(true);
       }
       return;
     }
+
+    pickingRef.current = true;
+    pickerControllerRef.current?.abort();
+    const controller = new AbortController();
+    pickerControllerRef.current = controller;
 
     setShowPickerHint(false);
     setPickingCat(catId);
@@ -267,31 +597,146 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
       const files = await openGoogleDrivePicker({
         apiKey: googleConfig.apiKey,
         clientId: googleConfig.clientId,
-        multiple: catId === 'exterior',
+        multiple: catId === 'exterior' || catId === 'interior',
         locale,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted || !mountedRef.current) return;
       if (files.length > 0) {
         await processUploadedFiles(catId, files, 'cloud');
       }
     } catch (err) {
+      if (isAbortError(err) || controller.signal.aborted || !mountedRef.current) return;
       setCloudErrors((prev) => ({
         ...prev,
         [catId]: err instanceof Error ? err.message : 'Unable to pick files from Google Drive.',
       }));
     } finally {
-      setPickingCat(null);
+      if (pickerControllerRef.current === controller) {
+        pickerControllerRef.current = null;
+      }
+      pickingRef.current = false;
+      if (mountedRef.current) {
+        setPickingCat(null);
+      }
     }
   };
 
-  const buildCarConfig = (): CarConfig => {
-    const slug = `${make}-${model}-${Date.now()}`
+  const handleClearCategory = (catId: ChecklistCategoryId) => {
+    if (publishingRef.current) return;
+    categoryControllersRef.current[catId]?.abort();
+    delete categoryControllersRef.current[catId];
+    if (pickingCat === catId) {
+      pickerControllerRef.current?.abort();
+    }
+    delete r2BatchCacheRef.current[catId];
+    setFailedBatches((prev) => ({ ...prev, [catId]: undefined }));
+    setCloudErrors((prev) => ({ ...prev, [catId]: undefined }));
+    setAssets((prev) => {
+      if (prev[catId]) {
+        revokeUnusedAssetUrls(prev[catId]);
+      }
+      const next = { ...prev };
+      delete next[catId];
+      return next;
+    });
+  };
+
+  const parseValidatedSpecs = (): {
+    make: string;
+    model: string;
+    year: number;
+    priceEur: number;
+    mileageKm: number;
+    powerHp: number;
+    colorHex: string;
+  } | null => {
+    const cleanMake = make.trim();
+    const cleanModel = model.trim();
+    const rawYear = yearStr.trim();
+    const rawPrice = priceEurStr.trim();
+    const rawMileage = mileageKmStr.trim();
+    const rawPower = powerHpStr.trim();
+    const parsedYear = rawYear ? Math.round(Number(rawYear)) : Number.NaN;
+    const parsedPrice = rawPrice ? Math.round(Number(rawPrice)) : Number.NaN;
+    const parsedMileage = rawMileage ? Math.round(Number(rawMileage)) : Number.NaN;
+    const parsedPower = rawPower ? Math.round(Number(rawPower)) : Number.NaN;
+
+    if (!cleanMake || !cleanModel) {
+      setPublishError(
+        locale === 'es-ES'
+          ? 'Indica la marca y el modelo del vehículo antes de publicarlo.'
+          : 'Vehicle make and model are required before publishing.',
+      );
+      return null;
+    }
+
+    if (!Number.isFinite(parsedYear) || parsedYear < 1900 || parsedYear > 2100) {
+      setPublishError(
+        locale === 'es-ES'
+          ? 'Introduce un año válido entre 1900 y 2100.'
+          : 'Please enter a valid year between 1900 and 2100.',
+      );
+      return null;
+    }
+
+    if (
+      !Number.isFinite(parsedPrice) ||
+      parsedPrice < 0 ||
+      !Number.isFinite(parsedMileage) ||
+      parsedMileage < 0 ||
+      !Number.isFinite(parsedPower) ||
+      parsedPower < 0
+    ) {
+      setPublishError(
+        locale === 'es-ES'
+          ? 'Precio, kilometraje y potencia deben ser valores numéricos no negativos.'
+          : 'Price, mileage, and power must be valid non-negative numbers.',
+      );
+      return null;
+    }
+
+    return {
+      make: cleanMake,
+      model: cleanModel,
+      year: parsedYear,
+      priceEur: parsedPrice,
+      mileageKm: parsedMileage,
+      powerHp: parsedPower,
+      colorHex: HEX_COLOR_RE.test(colorHex) ? colorHex : '#9CA3AF',
+    };
+  };
+
+  const buildCarConfig = (
+    overrideAssets?: Partial<Record<ChecklistCategoryId, UploadedAsset>>,
+    validatedSpecs?: ReturnType<typeof parseValidatedSpecs>,
+  ): CarConfig => {
+    const sourceAssets = overrideAssets ?? assets;
+    const specs = validatedSpecs ?? {
+      make: make.trim() || 'Custom',
+      model: model.trim() || 'Vehicle',
+      year: Math.round(Number(yearStr)) || 2025,
+      priceEur: Math.max(0, Math.round(Number(priceEurStr)) || 0),
+      mileageKm: Math.max(0, Math.round(Number(mileageKmStr)) || 0),
+      powerHp: Math.max(0, Math.round(Number(powerHpStr)) || 0),
+      colorHex: HEX_COLOR_RE.test(colorHex) ? colorHex : '#9CA3AF',
+    };
+
+    const slug = `${specs.make}-${specs.model}-${Date.now()}`
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '');
 
-    const exteriorUrls = assets.exterior?.urls ?? ['/cars/audi-r8-v10-performance/exterior/frame_001.jpg'];
+    const exteriorUrls = sourceAssets.exterior?.urls ?? [
+      '/cars/audi-r8-v10-performance/exterior/frame_001.jpg',
+    ];
     const heroFrame = exteriorUrls[0];
-    const interiorUrl = assets.interior?.urls[0] ?? '/cars/audi-r8-v10-performance/interior/cabin_360.jpg';
+    const interiorUrls = sourceAssets.interior?.urls.length
+      ? sourceAssets.interior.urls
+      : ['/cars/audi-r8-v10-performance/interior/cabin_360.jpg'];
+    const interiorUrl = interiorUrls[0];
+    const useCabinViews =
+      interiorUrls.length > 1 || sourceAssets.interior?.detectedInteriorMode === 'cabin-views';
 
     const hotspots: ExteriorHotspot[] = [
       {
@@ -308,7 +753,7 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
       },
     ];
 
-    if (assets.engine?.urls[0]) {
+    if (sourceAssets.engine?.urls[0]) {
       hotspots.push({
         id: 'engine-bay',
         type: 'detail',
@@ -320,10 +765,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
           en: 'Uploaded under-hood inspection photograph.',
           'es-ES': 'Fotografía de inspección del vano motor.',
         },
-        image: assets.engine.urls[0],
+        image: sourceAssets.engine.urls[0],
       });
     }
-    if (assets.wheel?.urls[0]) {
+    if (sourceAssets.wheel?.urls[0]) {
       hotspots.push({
         id: 'wheel-brake',
         type: 'detail',
@@ -335,10 +780,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
           en: 'Uploaded alloy wheel and brake inspection detail.',
           'es-ES': 'Detalle de llantas y sistema de frenos.',
         },
-        image: assets.wheel.urls[0],
+        image: sourceAssets.wheel.urls[0],
       });
     }
-    if (assets.trunk?.urls[0]) {
+    if (sourceAssets.trunk?.urls[0]) {
       hotspots.push({
         id: 'trunk-space',
         type: 'detail',
@@ -350,10 +795,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
           en: 'Uploaded luggage compartment inspection photograph.',
           'es-ES': 'Fotografía de inspección del maletero.',
         },
-        image: assets.trunk.urls[0],
+        image: sourceAssets.trunk.urls[0],
       });
     }
-    if (assets.condition?.urls[0]) {
+    if (sourceAssets.condition?.urls[0]) {
       hotspots.push({
         id: 'condition-note',
         type: 'condition',
@@ -366,20 +811,20 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
           en: 'Documented bodywork and paint inspection note.',
           'es-ES': 'Nota documentada sobre el estado de pintura y carrocería.',
         },
-        image: assets.condition.urls[0],
+        image: sourceAssets.condition.urls[0],
       });
     }
 
     return {
       id: slug,
-      make: make.trim() || 'Custom',
-      model: model.trim() || 'Vehicle',
-      year: Number(year) || 2025,
-      priceEur: Number(priceEur) || 0,
-      mileageKm: Number(mileageKm) || 0,
-      powerHp: Number(powerHp) || 0,
+      make: specs.make,
+      model: specs.model,
+      year: specs.year,
+      priceEur: specs.priceEur,
+      mileageKm: specs.mileageKm,
+      powerHp: specs.powerHp,
       color: { en: colorEn.trim() || 'Metallic', 'es-ES': colorEs.trim() || 'Metalizado' },
-      colorHex,
+      colorHex: specs.colorHex,
       fuel: { en: fuelEn.trim(), 'es-ES': fuelEs.trim() },
       transmission: { en: transmissionEn.trim(), 'es-ES': transmissionEs.trim() },
       location: location.trim() || 'España',
@@ -395,8 +840,8 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
         initialFrame: 1,
         padLength: 3,
         frameUrls: exteriorUrls,
-        mobileFrameUrls: assets.exterior?.mobileUrls,
-        previewFrameUrl: assets.exterior?.previewUrl,
+        mobileFrameUrls: sourceAssets.exterior?.mobileUrls,
+        previewFrameUrl: sourceAssets.exterior?.previewUrls?.[0] ?? sourceAssets.exterior?.previewUrl,
       },
       hotspots,
       interior: {
@@ -410,97 +855,389 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             pitch: -0.08,
             title: { en: 'Dashboard & Cabin', 'es-ES': 'Salpicadero y Habitáculo' },
             description: {
-              en: '360° panoramic interior view uploaded via Staff Portal.',
-              'es-ES': 'Vista panorámica 360° del interior subida desde el Portal de Personal.',
+              en: 'Interior cabin view uploaded via Staff Portal.',
+              'es-ES': 'Vista del habitáculo subida desde el Portal de Personal.',
             },
           },
         ],
+        ...(useCabinViews
+          ? {
+              views: interiorUrls.map((url, idx) => ({
+                id: `cabin-view-${idx + 1}`,
+                url,
+                label: {
+                  en: `Cabin View ${idx + 1}`,
+                  'es-ES': `Vista Interior ${idx + 1}`,
+                },
+              })),
+            }
+          : {}),
       },
       isLocalUpload: !cloudTenant,
     };
   };
 
+  /**
+   * Ensures any local blob: assets (for example uploaded before /api/auth/me completed)
+   * are pushed to R2 before creating a cloud vehicle record in D1.
+   */
+  const syncPendingBlobsToR2 = async (
+    signal: AbortSignal,
+  ): Promise<Partial<Record<ChecklistCategoryId, UploadedAsset>>> => {
+    const current = { ...assets };
+    if (!cloudTenant) return current;
+
+    const draftCarId = buildDraftSlug();
+    for (const { id: catId } of CHECKLIST_ORDER) {
+      const asset = current[catId];
+      if (!asset) continue;
+      const hasBlobUrls = asset.urls.some((u) => u.startsWith('blob:'));
+      if (!hasBlobUrls || !asset.files || asset.files.length === 0) continue;
+
+      const role = catId === 'exterior' ? 'exterior' : catId === 'interior' ? 'interior' : 'detail';
+      const nextDesktopUrls: string[] = [];
+      const nextMobileUrls: string[] = [];
+      const nextPreviewUrls: Array<string | undefined> = [];
+
+      for (let i = 0; i < asset.files.length; i++) {
+        if (signal.aborted) {
+          throw new DOMException('Publish aborted', 'AbortError');
+        }
+
+        const existingDesktop = asset.urls[i];
+        const existingMobile = asset.mobileUrls?.[i];
+        const existingPreview = asset.previewUrls?.[i] ?? (i === 0 ? asset.previewUrl : undefined);
+
+        if (existingDesktop && !existingDesktop.startsWith('blob:')) {
+          nextDesktopUrls.push(existingDesktop);
+          if (existingMobile) nextMobileUrls.push(existingMobile);
+          nextPreviewUrls.push(existingPreview);
+          continue;
+        }
+
+        const processed = await processImageForShowroom(
+          asset.files[i],
+          role,
+          catId === 'exterior',
+          signal,
+          catId === 'interior' && asset.files.length > 1,
+        );
+        try {
+          const uploadExt = processed.mimeType === 'image/jpeg' ? 'jpg' : 'webp';
+          const r2Desktop = await uploadBlobToR2(
+            processed.desktopBlob,
+            draftCarId,
+            `${catId}-${i + 1}-desktop.${uploadExt}`,
+            { signal, throwOnError: true },
+          );
+          if (!r2Desktop) {
+            // R2 is not bound yet (local static/wrangler preview without R2)
+            revokeProcessedImageVariants(processed);
+            return current;
+          }
+
+          let finalMobile = existingMobile;
+          if (processed.mobileBlob) {
+            const r2Mobile = await uploadBlobToR2(
+              processed.mobileBlob,
+              draftCarId,
+              `${catId}-${i + 1}-mobile.${uploadExt}`,
+              { signal, throwOnError: true },
+            );
+            if (r2Mobile) finalMobile = r2Mobile;
+          }
+
+          let finalPreview = existingPreview;
+          if (processed.previewBlob) {
+            const r2Preview = await uploadBlobToR2(
+              processed.previewBlob,
+              draftCarId,
+              `${catId}-${i + 1}-preview.${uploadExt}`,
+              { signal, throwOnError: true },
+            );
+            if (r2Preview) finalPreview = r2Preview;
+          }
+
+          nextDesktopUrls.push(r2Desktop);
+          if (finalMobile) nextMobileUrls.push(finalMobile);
+          nextPreviewUrls.push(finalPreview);
+        } finally {
+          revokeProcessedImageVariants(processed);
+        }
+      }
+
+      const syncedAsset: UploadedAsset = {
+        ...asset,
+        urls: nextDesktopUrls,
+        mobileUrls: nextMobileUrls.length > 0 ? nextMobileUrls : undefined,
+        previewUrls: nextPreviewUrls.some(Boolean) ? nextPreviewUrls : undefined,
+        previewUrl: nextPreviewUrls[0],
+      };
+      current[catId] = syncedAsset;
+      if (mountedRef.current) {
+        setAssets((prev) => ({ ...prev, [catId]: syncedAsset }));
+      }
+      revokeUnusedAssetUrls(asset);
+    }
+
+    return current;
+  };
+
   const handlePublishLive = async () => {
+    if (publishingRef.current) return;
+    if (
+      !assets.exterior ||
+      assets.exterior.urls.length === 0 ||
+      isAnyProcessing ||
+      pickingCat ||
+      exportingRef.current
+    ) {
+      return;
+    }
+
     setPublishError(null);
-    const newCar = buildCarConfig();
-    if (cloudTenant) {
-      try {
+    const validatedSpecs = parseValidatedSpecs();
+    if (!validatedSpecs) return;
+
+    publishingRef.current = true;
+    setPublishing(true);
+    publishControllerRef.current?.abort();
+    const controller = new AbortController();
+    publishControllerRef.current = controller;
+
+    try {
+      const syncedAssets = await syncPendingBlobsToR2(controller.signal);
+      if (controller.signal.aborted || !mountedRef.current) return;
+
+      const newCar = buildCarConfig(syncedAssets, validatedSpecs);
+
+      if (cloudTenant) {
+        if (carHasBlobUrls(newCar)) {
+          setPublishError(
+            locale === 'es-ES'
+              ? 'El almacenamiento de medios en la nube (R2) no está disponible todavía para subir imágenes locales. Inténtalo de nuevo más tarde o usa enlaces HTTPS.'
+              : 'Cloud media storage (R2) is not ready to store local images yet. Please try again later or attach HTTPS image links.',
+          );
+          return;
+        }
         const res = await fetch('/api/dealer/cars', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
+          signal: controller.signal,
           body: JSON.stringify(newCar),
         });
+        if (controller.signal.aborted || !mountedRef.current) return;
+
         if (!res.ok) {
-          const err = (await res.json()) as { message?: string };
-          setPublishError(err.message || 'Unable to publish vehicle (check active slot limit).');
+          const err = await readJsonSafe<{ message?: string }>(res);
+          setPublishError(
+            err?.message || 'Unable to publish vehicle (check active slot limit).',
+          );
           return;
         }
         setRefreshTrigger((v) => v + 1);
         onInventoryChanged?.();
-      } catch {
-        setPublishError('Unable to reach server to publish vehicle.');
-        return;
+      } else {
+        // Preserve local blob: URLs handed off to the showroom so unmount cleanup does not break them
+        for (const catAsset of Object.values(syncedAssets)) {
+          for (const url of collectAssetUrls(catAsset)) {
+            publishedBlobUrlsRef.current.add(url);
+          }
+        }
+      }
+
+      onAddCar(newCar);
+    } catch (err) {
+      if (isAbortError(err) || controller.signal.aborted || !mountedRef.current) return;
+      setPublishError(
+        err instanceof Error ? err.message : 'Unable to reach server to publish vehicle.',
+      );
+    } finally {
+      if (publishControllerRef.current === controller) {
+        publishControllerRef.current = null;
+      }
+      publishingRef.current = false;
+      if (mountedRef.current) {
+        setPublishing(false);
       }
     }
-    onAddCar(newCar);
   };
 
   const handleExportZip = async () => {
+    if (!isOwner || exportingRef.current || publishingRef.current || !assets.exterior) return;
+    const validatedSpecs = parseValidatedSpecs();
+    if (!validatedSpecs) return;
+
+    exportingRef.current = true;
     setExporting(true);
+    let zipUrl: string | null = null;
     try {
-      const car = buildCarConfig();
+      const car = buildCarConfig(undefined, validatedSpecs);
       const zip = new JSZip();
       const root = zip.folder(car.id)!;
 
-      // Strip runtime blob URLs before saving static car.json
+      const extAsset = assets.exterior;
+      const extMime = extAsset?.mimeType;
+      const extExtension = extForMime(extMime, extAsset?.files?.[0]);
+      const exteriorEntries = extAsset?.desktopBlobs?.length
+        ? extAsset.desktopBlobs
+        : extAsset?.files;
+      const hasExteriorFiles = Boolean(exteriorEntries && exteriorEntries.length > 0);
+
+      const intAsset = assets.interior;
+      const intExtension = extForMime(intAsset?.mimeType, intAsset?.files?.[0]);
+      const interiorEntries = intAsset?.desktopBlobs?.length
+        ? intAsset.desktopBlobs
+        : intAsset?.files;
+      const hasInteriorFiles = Boolean(interiorEntries && interiorEntries.length > 0);
+      const isMultiInteriorZip = Boolean(interiorEntries && interiorEntries.length > 1);
+
+      // Strip runtime blob URLs before saving static car.json; preserve remote HTTPS URLs when no local bytes exist
       const staticCar: CarConfig = {
         ...car,
         isLocalUpload: undefined,
-        heroFrame: `/cars/${car.id}/exterior/frame_001.jpg`,
-        exterior: {
-          frameCount: car.exterior.frameCount,
-          framePattern: `/cars/${car.id}/exterior/frame_{index}.jpg`,
-          initialFrame: 1,
-          padLength: 3,
-        },
-        interior: {
-          ...car.interior,
-          panoramaUrl: `/cars/${car.id}/interior/cabin_360.jpg`,
-        },
-        hotspots: car.hotspots.map((hs) =>
-          hs.image ? { ...hs, image: `/cars/${car.id}/details/${hs.category}.jpg` } : hs,
-        ),
+        heroFrame: hasExteriorFiles
+          ? `/cars/${car.id}/exterior/frame_001.${extExtension}`
+          : car.heroFrame,
+        exterior: hasExteriorFiles
+          ? {
+              frameCount: car.exterior.frameCount,
+              framePattern: `/cars/${car.id}/exterior/frame_{index}.${extExtension}`,
+              initialFrame: 1,
+              padLength: 3,
+            }
+          : {
+              ...car.exterior,
+              frameUrls: car.exterior.frameUrls?.filter((u) => !u.startsWith('blob:')),
+              mobileFrameUrls: undefined,
+              previewFrameUrl: undefined,
+            },
+        interior: hasInteriorFiles
+          ? isMultiInteriorZip
+            ? {
+                ...car.interior,
+                panoramaUrl: `/cars/${car.id}/interior/view_001.${intExtension}`,
+                views: interiorEntries!.map((_, idx) => ({
+                  id: `cabin-view-${idx + 1}`,
+                  url: `/cars/${car.id}/interior/view_${String(idx + 1).padStart(3, '0')}.${intExtension}`,
+                  label: {
+                    en: `Cabin View ${idx + 1}`,
+                    'es-ES': `Vista Interior ${idx + 1}`,
+                  },
+                })),
+              }
+            : {
+                ...car.interior,
+                panoramaUrl: `/cars/${car.id}/interior/cabin_360.${intExtension}`,
+                views: car.interior.views
+                  ? [
+                      {
+                        id: car.interior.views[0]?.id ?? 'cabin-view-1',
+                        url: `/cars/${car.id}/interior/cabin_360.${intExtension}`,
+                        label: car.interior.views[0]?.label ?? {
+                          en: 'Cabin View 1',
+                          'es-ES': 'Vista Interior 1',
+                        },
+                      },
+                    ]
+                  : undefined,
+              }
+          : car.interior,
+        hotspots: car.hotspots.map((hs) => {
+          if (!hs.image) return hs;
+          const catKey = hs.category as ChecklistCategoryId;
+          const detailAsset = assets[catKey];
+          const detailEntry = detailAsset?.desktopBlobs?.[0] ?? detailAsset?.files?.[0];
+          if (!detailEntry) return hs;
+          const detailExt = extForMime(detailAsset?.mimeType, detailAsset?.files?.[0]);
+          return { ...hs, image: `/cars/${car.id}/details/${hs.category}.${detailExt}` };
+        }),
       };
 
       root.file('car.json', JSON.stringify(staticCar, null, 2));
 
-      if (assets.exterior?.files) {
+      if (exteriorEntries && exteriorEntries.length > 0) {
         const extFolder = root.folder('exterior')!;
-        assets.exterior.files.forEach((file, i) => {
-          const ext = file.name.split('.').pop() || 'jpg';
-          extFolder.file(`frame_${String(i + 1).padStart(3, '0')}.${ext}`, file);
+        exteriorEntries.forEach((entry, i) => {
+          extFolder.file(`frame_${String(i + 1).padStart(3, '0')}.${extExtension}`, entry);
         });
       }
-      if (assets.interior?.files?.[0]) {
-        root.folder('interior')!.file('cabin_360.jpg', assets.interior.files[0]);
+
+      if (interiorEntries && interiorEntries.length > 0) {
+        const intFolder = root.folder('interior')!;
+        if (isMultiInteriorZip) {
+          interiorEntries.forEach((entry, idx) => {
+            intFolder.file(`view_${String(idx + 1).padStart(3, '0')}.${intExtension}`, entry);
+          });
+        } else {
+          intFolder.file(`cabin_360.${intExtension}`, interiorEntries[0]);
+        }
       }
+
       const detailsFolder = root.folder('details')!;
       (['engine', 'trunk', 'wheel', 'condition'] as const).forEach((cat) => {
-        const f = assets[cat]?.files?.[0];
-        if (f) detailsFolder.file(`${cat}.jpg`, f);
+        const detailAsset = assets[cat];
+        const entry = detailAsset?.desktopBlobs?.[0] ?? detailAsset?.files?.[0];
+        if (entry) {
+          const detailExt = extForMime(detailAsset?.mimeType, detailAsset?.files?.[0]);
+          detailsFolder.file(`${cat}.${detailExt}`, entry);
+        }
       });
 
       const blob = await zip.generateAsync({ type: 'blob' });
-      const url = URL.createObjectURL(blob);
+      zipUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
+      a.href = zipUrl;
       a.download = `${car.id}-showroom-package.zip`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      a.remove();
+    } catch (err) {
+      if (mountedRef.current) {
+        setPublishError(err instanceof Error ? err.message : 'Unable to export ZIP package.');
+      }
     } finally {
-      setExporting(false);
+      if (zipUrl) {
+        const urlToRevoke = zipUrl;
+        setTimeout(() => URL.revokeObjectURL(urlToRevoke), 1500);
+      }
+      exportingRef.current = false;
+      if (mountedRef.current) {
+        setExporting(false);
+      }
     }
+  };
+
+  const reorderExteriorFrame = (fromIndex: number, toIndex: number) => {
+    setAssets((prev) => {
+      const cur = prev.exterior;
+      if (!cur || toIndex < 0 || toIndex >= cur.urls.length) return prev;
+      const swap = <T,>(arr?: T[]): T[] | undefined => {
+        if (!arr) return undefined;
+        const copy = [...arr];
+        [copy[fromIndex], copy[toIndex]] = [copy[toIndex], copy[fromIndex]];
+        return copy;
+      };
+      const urls = swap(cur.urls)!;
+      const mobileUrls = swap(cur.mobileUrls);
+      const previewUrls = swap(cur.previewUrls);
+      const files = swap(cur.files);
+      const desktopBlobs = swap(cur.desktopBlobs);
+
+      return {
+        ...prev,
+        exterior: {
+          ...cur,
+          urls,
+          mobileUrls,
+          previewUrls,
+          previewUrl: previewUrls ? previewUrls[0] : undefined,
+          files,
+          desktopBlobs,
+        },
+      };
+    });
   };
 
   return (
@@ -548,7 +1285,7 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               <button
                 type="button"
                 onClick={handleExportZip}
-                disabled={exporting || !assets.exterior}
+                disabled={exporting || publishing || !assets.exterior || isAnyProcessing}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:border-white/30 disabled:opacity-40 cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -558,11 +1295,17 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <button
               type="button"
               onClick={handlePublishLive}
-              disabled={!assets.exterior || Boolean(processingCat) || Boolean(pickingCat)}
+              disabled={
+                !assets.exterior ||
+                isAnyProcessing ||
+                Boolean(pickingCat) ||
+                publishing ||
+                exporting
+              }
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#c8a24f] px-4 py-2 text-xs font-bold text-black shadow hover:bg-[#d4af37] disabled:opacity-40 cursor-pointer"
             >
               <PlusCircle className="h-4 w-4" />
-              {t.staff.publishLive}
+              {publishing ? t.dealer.savingPriceBtn : t.staff.publishLive}
             </button>
           </div>
         </div>
@@ -581,9 +1324,11 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
         </div>
       )}
 
-      {processingCat && (
+      {isAnyProcessing && (
         <div className="rounded-2xl border border-[#c8a24f]/40 bg-[#c8a24f]/10 px-4 py-3 text-xs text-[#f0d890]">
-          Optimizing {processingCat} images to EXIF-free responsive WebP in your browser...
+          {locale === 'es-ES'
+            ? 'Optimizando imágenes a WebP sin EXIF en tu navegador...'
+            : 'Optimizing images to EXIF-free responsive WebP in your browser...'}
         </div>
       )}
 
@@ -600,23 +1345,13 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
           </p>
           <div className="flex gap-2 overflow-x-auto pb-1">
             {assets.exterior.urls.map((url, idx) => (
-              <div key={`${url}-${idx}`} className="shrink-0 w-28 rounded-xl border border-white/10 bg-black p-1.5 space-y-1">
+              <div key={url} className="shrink-0 w-28 rounded-xl border border-white/10 bg-black p-1.5 space-y-1">
                 <img src={url} alt={`Frame ${idx + 1}`} className="aspect-video w-full rounded object-cover" />
                 <div className="flex items-center justify-between text-[10px] text-zinc-400">
                   <button
                     type="button"
-                    disabled={idx === 0}
-                    onClick={() => {
-                      setAssets((prev) => {
-                        const cur = prev.exterior;
-                        if (!cur || idx === 0) return prev;
-                        const urls = [...cur.urls];
-                        [urls[idx - 1], urls[idx]] = [urls[idx], urls[idx - 1]];
-                        const mobileUrls = cur.mobileUrls ? [...cur.mobileUrls] : undefined;
-                        if (mobileUrls) [mobileUrls[idx - 1], mobileUrls[idx]] = [mobileUrls[idx], mobileUrls[idx - 1]];
-                        return { ...prev, exterior: { ...cur, urls, mobileUrls } };
-                      });
-                    }}
+                    disabled={idx === 0 || publishing || exporting}
+                    onClick={() => reorderExteriorFrame(idx, idx - 1)}
                     className="px-1 hover:text-white disabled:opacity-30 cursor-pointer"
                   >
                     ←
@@ -624,18 +1359,8 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                   <span className="font-mono">#{idx + 1}</span>
                   <button
                     type="button"
-                    disabled={idx === assets.exterior!.urls.length - 1}
-                    onClick={() => {
-                      setAssets((prev) => {
-                        const cur = prev.exterior;
-                        if (!cur || idx >= cur.urls.length - 1) return prev;
-                        const urls = [...cur.urls];
-                        [urls[idx + 1], urls[idx]] = [urls[idx], urls[idx + 1]];
-                        const mobileUrls = cur.mobileUrls ? [...cur.mobileUrls] : undefined;
-                        if (mobileUrls) [mobileUrls[idx + 1], mobileUrls[idx]] = [mobileUrls[idx], mobileUrls[idx + 1]];
-                        return { ...prev, exterior: { ...cur, urls, mobileUrls } };
-                      });
-                    }}
+                    disabled={idx === assets.exterior!.urls.length - 1 || publishing || exporting}
+                    onClick={() => reorderExteriorFrame(idx, idx + 1)}
                     className="px-1 hover:text-white disabled:opacity-30 cursor-pointer"
                   >
                     →
@@ -673,8 +1398,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.year}</span>
             <input
               type="number"
-              value={year}
-              onChange={(e) => setYear(Number(e.target.value))}
+              min={1900}
+              max={2100}
+              value={yearStr}
+              onChange={(e) => setYearStr(e.target.value)}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -682,8 +1409,9 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.priceEur}</span>
             <input
               type="number"
-              value={priceEur}
-              onChange={(e) => setPriceEur(Number(e.target.value))}
+              min={0}
+              value={priceEurStr}
+              onChange={(e) => setPriceEurStr(e.target.value)}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -691,8 +1419,9 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.mileageKm}</span>
             <input
               type="number"
-              value={mileageKm}
-              onChange={(e) => setMileageKm(Number(e.target.value))}
+              min={0}
+              value={mileageKmStr}
+              onChange={(e) => setMileageKmStr(e.target.value)}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -700,8 +1429,9 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.powerHp}</span>
             <input
               type="number"
-              value={powerHp}
-              onChange={(e) => setPowerHp(Number(e.target.value))}
+              min={0}
+              value={powerHpStr}
+              onChange={(e) => setPowerHpStr(e.target.value)}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -795,6 +1525,9 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
           const meta = t.staff.categories[id];
           const uploaded = assets[id];
           const err = cloudErrors[id];
+          const failedBatch = failedBatches[id];
+          const isCatBusy =
+            Boolean(processingCats[id]) || pickingCat === id || publishing || exporting;
 
           return (
             <div
@@ -856,18 +1589,26 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                       <p className="text-[11px] text-zinc-400">
                         {uploaded.source === 'device' ? t.staff.uploadFromDevice : t.staff.importFromCloud}
                       </p>
+                      {id === 'interior' && uploaded.detectedInteriorMode && (
+                        <span
+                          className={`mt-1 inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                            uploaded.detectedInteriorMode === 'panorama'
+                              ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
+                              : 'border-[#c8a24f]/45 bg-[#c8a24f]/15 text-[#f0d890]'
+                          }`}
+                        >
+                          {uploaded.detectedInteriorMode === 'panorama'
+                            ? t.staff.interiorAutoPanorama
+                            : t.staff.interiorAutoCabin(uploaded.urls.length)}
+                        </span>
+                      )}
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        setAssets((prev) => {
-                          const next = { ...prev };
-                          delete next[id];
-                          return next;
-                        })
-                      }
+                      disabled={publishing || exporting}
+                      onClick={() => handleClearCategory(id)}
                       title={t.staff.clearAsset}
-                      className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-rose-300 cursor-pointer"
+                      className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-rose-300 disabled:opacity-40 cursor-pointer"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -885,14 +1626,25 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               {/* Dual Source Controls: Device Upload + Google Drive / Cloud Link */}
               <div className="space-y-2 pt-2 border-t border-white/10">
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-100 hover:border-amber-400/60 cursor-pointer transition">
+                  <label
+                    className={`inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-100 transition ${
+                      isCatBusy
+                        ? 'opacity-50 cursor-not-allowed'
+                        : 'hover:border-amber-400/60 cursor-pointer'
+                    }`}
+                  >
                     <Upload className="h-3.5 w-3.5 text-amber-400" />
                     {t.staff.uploadFromDevice}
                     <input
                       type="file"
                       accept="image/*"
                       multiple={multiple}
-                      onChange={(e) => handleDeviceUpload(id, e.target.files)}
+                      disabled={isCatBusy}
+                      onChange={(e) => {
+                        const chosen = e.currentTarget.files;
+                        void handleDeviceUpload(id, chosen);
+                        e.currentTarget.value = '';
+                      }}
                       className="hidden"
                     />
                   </label>
@@ -900,7 +1652,9 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                   {(hasGoogleCreds || isOwner) && (
                     <button
                       type="button"
-                      disabled={pickingCat === id}
+                      disabled={
+                        Boolean(pickingCat) || Boolean(processingCats[id]) || publishing || exporting
+                      }
                       onClick={() => handleGooglePickerClick(id)}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-900/70 px-3 py-2 text-xs font-medium text-zinc-300 hover:border-sky-400/50 hover:text-white disabled:opacity-50 cursor-pointer transition"
                     >
@@ -917,10 +1671,15 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                     {id === 'exterior' ? (
                       <textarea
                         rows={2}
+                        disabled={isCatBusy}
                         value={cloudInputs[id] ?? ''}
-                        onChange={(e) =>
-                          setCloudInputs((prev) => ({ ...prev, [id]: e.target.value }))
-                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCloudInputs((prev) => ({ ...prev, [id]: val }));
+                          if (cloudErrors[id]) {
+                            setCloudErrors((prev) => ({ ...prev, [id]: undefined }));
+                          }
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && !e.shiftKey) {
                             e.preventDefault();
@@ -928,15 +1687,20 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                           }
                         }}
                         placeholder={t.staff.cloudPlaceholder}
-                        className="w-full rounded-xl border border-white/10 bg-zinc-900/90 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+                        className="w-full rounded-xl border border-white/10 bg-zinc-900/90 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none disabled:opacity-50"
                       />
                     ) : (
                       <input
                         type="url"
+                        disabled={isCatBusy}
                         value={cloudInputs[id] ?? ''}
-                        onChange={(e) =>
-                          setCloudInputs((prev) => ({ ...prev, [id]: e.target.value }))
-                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCloudInputs((prev) => ({ ...prev, [id]: val }));
+                          if (cloudErrors[id]) {
+                            setCloudErrors((prev) => ({ ...prev, [id]: undefined }));
+                          }
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
@@ -944,14 +1708,15 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                           }
                         }}
                         placeholder={t.staff.cloudPlaceholder}
-                        className="w-full rounded-xl border border-white/10 bg-zinc-900/90 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+                        className="w-full rounded-xl border border-white/10 bg-zinc-900/90 py-1.5 pl-8 pr-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none disabled:opacity-50"
                       />
                     )}
                   </div>
                   <button
                     type="button"
+                    disabled={isCatBusy}
                     onClick={() => handleCloudAttach(id)}
-                    className="inline-flex items-center gap-1 rounded-xl bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-100 hover:bg-amber-400 hover:text-zinc-950 transition cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-xl bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-100 hover:bg-amber-400 hover:text-zinc-950 disabled:opacity-50 transition cursor-pointer"
                   >
                     <LinkIcon className="h-3.5 w-3.5" />
                     {t.staff.importUrlBtn}
@@ -962,7 +1727,22 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                   <p className="text-[11px] text-zinc-500">{t.staff.googlePickerMultiHint}</p>
                 )}
 
-                {err && <p className="text-[11px] text-rose-400">{err}</p>}
+                {err && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-rose-400">
+                    <span>{err}</span>
+                    {failedBatch && (
+                      <button
+                        type="button"
+                        disabled={isCatBusy}
+                        onClick={() => void handleRetryFailedUpload(id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-950/50 px-2.5 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-900/60 disabled:opacity-50 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        {locale === 'es-ES' ? 'Reintentar' : 'Retry'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           );

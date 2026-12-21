@@ -28,7 +28,7 @@ export const VehicleStatusOverlay: React.FC<VehicleStatusOverlayProps> = ({
             compact ? 'py-1.5 px-3' : 'py-2.5 px-4'
           }`}
         >
-          <span className="h-px flex-1 max-w-[44px] bg-gradient-to-r from-transparent to-[#c8a24f]/75" />
+          <span className="h-px flex-1 max-w-[44px] bg-gradient-to-r from-transparent to-[#c8a24f]/75" aria-hidden="true" />
           <span
             className={`font-light uppercase text-white ${
               compact
@@ -38,7 +38,7 @@ export const VehicleStatusOverlay: React.FC<VehicleStatusOverlayProps> = ({
           >
             {t.status.sold}
           </span>
-          <span className="h-px flex-1 max-w-[44px] bg-gradient-to-l from-transparent to-[#c8a24f]/75" />
+          <span className="h-px flex-1 max-w-[44px] bg-gradient-to-l from-transparent to-[#c8a24f]/75" aria-hidden="true" />
         </div>
       </div>
     );
@@ -52,7 +52,7 @@ export const VehicleStatusOverlay: React.FC<VehicleStatusOverlayProps> = ({
             compact ? 'py-1.5 px-3' : 'py-2.5 px-4'
           }`}
         >
-          <span className="h-1.5 w-1.5 rounded-full bg-[#d4af37] shadow-[0_0_8px_rgba(212,175,55,0.85)]" />
+          <span className="h-1.5 w-1.5 rounded-full bg-[#d4af37] shadow-[0_0_8px_rgba(212,175,55,0.85)]" aria-hidden="true" />
           <span
             className={`font-light uppercase text-[#f3d991] ${
               compact
@@ -81,7 +81,7 @@ export const VehicleStatusOverlay: React.FC<VehicleStatusOverlayProps> = ({
               : 'px-2.5 py-1 text-[10px] tracking-[0.18em]'
           }`}
         >
-          <Tag className="h-2.5 w-2.5 text-[#d4af37]" />
+          <Tag className="h-2.5 w-2.5 text-[#d4af37]" aria-hidden="true" />
           {t.pricing.offerBadge} -{discountPct}%
         </span>
       </div>
@@ -104,7 +104,7 @@ export const VehicleStatusPill: React.FC<VehicleStatusPillProps> = ({ status }) 
   if (status === 'sold') {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/90 px-3 py-0.5 text-[10px] font-medium uppercase tracking-[0.22em] text-zinc-100">
-        <span className="h-1.5 w-1.5 rounded-full bg-[#c8a24f]" />
+        <span className="h-1.5 w-1.5 rounded-full bg-[#c8a24f]" aria-hidden="true" />
         {t.status.sold}
       </span>
     );
@@ -113,7 +113,7 @@ export const VehicleStatusPill: React.FC<VehicleStatusPillProps> = ({ status }) 
   if (status === 'reserved') {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d4af37]/60 bg-[#c8a24f]/15 px-3 py-0.5 text-[10px] font-medium uppercase tracking-[0.22em] text-[#f3d991]">
-        <span className="h-1.5 w-1.5 rounded-full bg-[#d4af37]" />
+        <span className="h-1.5 w-1.5 rounded-full bg-[#d4af37]" aria-hidden="true" />
         {t.status.reserved}
       </span>
     );

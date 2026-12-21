@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Compass, ExternalLink, Images, Maximize, PauseCircle, Rotate3d } from 'lucide-react';
+import {
+  Compass,
+  ExternalLink,
+  Images,
+  Maximize,
+  Minimize,
+  PauseCircle,
+  Rotate3d,
+} from 'lucide-react';
 import type { CarConfig, ExteriorHotspot, TenantBranding } from '../types/car';
 import { formatNumber, useI18n } from '../i18n/I18nContext';
 import { ExteriorSpinViewer } from './ExteriorSpinViewer';
@@ -16,25 +24,84 @@ interface EmbedShowroomProps {
 
 type EmbedTab = 'exterior' | 'interior' | 'gallery';
 
+function sanitizeSafeHref(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (trimmed.startsWith('/')) {
+    return trimmed.startsWith('//') ? null : trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'https:' ||
+      parsed.protocol === 'http:' ||
+      parsed.protocol === 'mailto:' ||
+      parsed.protocol === 'tel:'
+    ) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeSafeImageUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (trimmed.startsWith('/')) {
+    return trimmed.startsWith('//') ? null : trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId }) => {
   const { t, locale } = useI18n();
   const [loading, setLoading] = useState(true);
   const [paused, setPaused] = useState(false);
   const [tenant, setTenant] = useState<TenantBranding | null>(null);
   const [car, setCar] = useState<CarConfig | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errorKey, setErrorKey] = useState<'notFound' | 'loadError' | null>(null);
 
   const [mode, setMode] = useState<EmbedTab>('exterior');
   const [frame, setFrame] = useState(1);
   const [activeHotspot, setActiveHotspot] = useState<ExteriorHotspot | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    setLoading(true);
+    setPaused(false);
+    setErrorKey(null);
+    setCar(null);
+    setTenant(null);
+    setMode('exterior');
+    setFrame(1);
+    setActiveHotspot(null);
 
     async function loadEmbed() {
       try {
         const res = await fetch(
           `/api/public/tenants/${encodeURIComponent(tenantSlug)}/cars/${encodeURIComponent(carId)}`,
+          { signal },
         );
 
         if (res.ok) {
@@ -43,7 +110,7 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
             tenant: TenantBranding;
             car: CarConfig | null;
           };
-          if (cancelled) return;
+          if (signal.aborted) return;
           setTenant(data.tenant);
           if (data.paused) {
             setPaused(true);
@@ -60,17 +127,17 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
 
         // Fallback to static inventory for default tenant demo cars before D1 upload
         if (tenantSlug === 'madrid-ocasion-vo' && carId) {
-          const staticRes = await fetch(`/cars/${encodeURIComponent(carId)}/car.json`);
+          const staticRes = await fetch(`/cars/${encodeURIComponent(carId)}/car.json`, { signal });
           if (staticRes.ok) {
             const staticCar = (await staticRes.json()) as CarConfig;
-            if (cancelled) return;
+            if (signal.aborted) return;
             setTenant((prev) =>
               prev ?? {
                 slug: 'madrid-ocasion-vo',
                 name: 'Madrid Ocasión VO',
                 logoUrl: '/logo-madridocasion.png',
                 accentColor: '#c8a24f',
-                ctaLabel: locale === 'es-ES' ? 'Contactar / Pedir Prueba' : 'Contact / Book Test Drive',
+                ctaLabel: '',
                 ctaUrl: 'https://wa.me/34688824146',
                 isActive: true,
               },
@@ -82,30 +149,35 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
           }
         }
 
-        if (!cancelled) {
-          setError('Vehicle not found.');
+        if (!signal.aborted) {
+          setErrorKey('notFound');
           setLoading(false);
         }
       } catch {
-        if (!cancelled) {
-          setError('Unable to load showroom.');
+        if (!signal.aborted) {
+          setErrorKey('loadError');
           setLoading(false);
         }
       }
     }
 
-    loadEmbed();
+    void loadEmbed();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [tenantSlug, carId, locale]);
+  }, [tenantSlug, carId]);
 
   const accent = tenant?.accentColor || '#c8a24f';
+  const safeCtaUrl = sanitizeSafeHref(tenant?.ctaUrl);
+  const safeLogoUrl = sanitizeSafeImageUrl(tenant?.logoUrl);
+  const resolvedCtaLabel =
+    tenant?.ctaLabel?.trim() ||
+    (locale === 'es-ES' ? 'Contactar / Pedir Prueba' : 'Contact / Book Test Drive');
 
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-black text-xs uppercase tracking-[0.2em] text-zinc-400">
-        Loading 360° Showroom...
+        {t.embed.loading}
       </div>
     );
   }
@@ -114,14 +186,14 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-black px-6 text-center text-white">
         <div className="max-w-md space-y-4 rounded-3xl border border-white/10 bg-zinc-950 p-8 shadow-2xl">
-          {tenant?.logoUrl && (
+          {safeLogoUrl && (
             <img
-              src={tenant.logoUrl}
-              alt={tenant.name}
+              src={safeLogoUrl}
+              alt={tenant?.name ?? ''}
               className="mx-auto h-10 w-auto object-contain"
             />
           )}
-          <PauseCircle className="mx-auto h-10 w-10 text-zinc-400" />
+          <PauseCircle className="mx-auto h-10 w-10 text-zinc-400" aria-hidden="true" />
           <h1 className="text-lg font-medium tracking-wide text-white">
             {locale === 'es-ES'
               ? 'Exposición 360° temporalmente pausada'
@@ -132,16 +204,16 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
               ? `Esta vista interactiva de ${tenant?.name ?? 'este concesionario'} no está disponible en este momento. Contacta con el concesionario para ver el vehículo.`
               : `This interactive 360° showroom for ${tenant?.name ?? 'this dealership'} is currently paused. Please contact the dealership directly for vehicle details.`}
           </p>
-          {tenant?.ctaUrl && (
+          {safeCtaUrl && (
             <a
-              href={tenant.ctaUrl}
+              href={safeCtaUrl}
               target="_blank"
               rel="noopener noreferrer"
               style={{ backgroundColor: accent }}
               className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.14em] text-black"
             >
-              {tenant.ctaLabel}
-              <ExternalLink className="h-3.5 w-3.5" />
+              {resolvedCtaLabel}
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             </a>
           )}
         </div>
@@ -149,10 +221,10 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
     );
   }
 
-  if (error || !car) {
+  if (errorKey || !car) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-black px-6 text-sm text-zinc-400">
-        {error || 'Vehicle unavailable'}
+        {errorKey ? t.embed[errorKey] : t.embed.unavailable}
       </div>
     );
   }
@@ -162,10 +234,10 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
       {/* Compact White-Label Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-zinc-950/90 px-4 py-3">
         <div className="flex items-center gap-3 min-w-0">
-          {tenant?.logoUrl ? (
+          {safeLogoUrl ? (
             <img
-              src={tenant.logoUrl}
-              alt={tenant.name}
+              src={safeLogoUrl}
+              alt={tenant?.name ?? ''}
               className="h-8 w-auto max-w-[140px] object-contain"
             />
           ) : (
@@ -185,7 +257,7 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
                 {formatNumber(car.mileageKm, locale)} km · {car.powerHp}{' '}
                 {locale === 'es-ES' ? 'CV' : 'HP'}
               </span>
-              <span>·</span>
+              <span aria-hidden="true">·</span>
               <VehiclePriceDisplay car={car} size="sm" />
             </div>
           </div>
@@ -196,17 +268,19 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
           <div className="inline-flex rounded-full border border-white/15 bg-black p-0.5 text-[11px]">
             <button
               type="button"
+              aria-pressed={mode === 'exterior'}
               onClick={() => setMode('exterior')}
               style={mode === 'exterior' ? { backgroundColor: accent, color: '#000' } : undefined}
               className={`inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold uppercase tracking-wider transition cursor-pointer ${
                 mode === 'exterior' ? '' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              <Rotate3d className="h-3 w-3" />
+              <Rotate3d className="h-3 w-3" aria-hidden="true" />
               360°
             </button>
             <button
               type="button"
+              aria-pressed={mode === 'interior'}
               onClick={() => {
                 setActiveHotspot(null);
                 setMode('interior');
@@ -216,11 +290,12 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
                 mode === 'interior' ? '' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              <Compass className="h-3 w-3" />
+              <Compass className="h-3 w-3" aria-hidden="true" />
               {t.showroom.interior360}
             </button>
             <button
               type="button"
+              aria-pressed={mode === 'gallery'}
               onClick={() => {
                 setActiveHotspot(null);
                 setMode('gallery');
@@ -230,21 +305,21 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
                 mode === 'gallery' ? '' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              <Images className="h-3 w-3" />
+              <Images className="h-3 w-3" aria-hidden="true" />
               {t.showroom.gallery}
             </button>
           </div>
 
-          {tenant?.ctaUrl && (
+          {safeCtaUrl && (
             <a
-              href={tenant.ctaUrl}
+              href={safeCtaUrl}
               target="_blank"
               rel="noopener noreferrer"
               style={{ backgroundColor: accent }}
               className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-black hover:opacity-90 transition"
             >
-              {tenant.ctaLabel}
-              <ExternalLink className="h-3 w-3" />
+              {resolvedCtaLabel}
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </a>
           )}
 
@@ -254,10 +329,15 @@ export const EmbedShowroom: React.FC<EmbedShowroomProps> = ({ tenantSlug, carId 
               if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
               else document.documentElement.requestFullscreen?.().catch(() => {});
             }}
-            aria-label="Fullscreen"
+            aria-label={isFullscreen ? t.showroom.exitFullscreen : t.showroom.fullscreen}
+            aria-pressed={isFullscreen}
             className="rounded-full border border-white/15 bg-black p-1.5 text-zinc-300 hover:text-white cursor-pointer"
           >
-            <Maximize className="h-3.5 w-3.5" />
+            {isFullscreen ? (
+              <Minimize className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Maximize className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
           </button>
         </div>
       </div>

@@ -199,8 +199,8 @@
     "hotspots": [
       {
         "id": "int-odometer",
-        "yaw": -0.32,
-        "pitch": 0.08,
+        "yaw": -0.82,
+        "pitch": 0.57,
         "title": {
           "en": "Analog Tachometer & 52,340 km",
           "es-ES": "Cuadro Analógico y 52.340 km"
@@ -212,8 +212,8 @@
       },
       {
         "id": "int-shifter",
-        "yaw": 0.12,
-        "pitch": -0.22,
+        "yaw": 0.04,
+        "pitch": 0.19,
         "title": {
           "en": "R-Tronic Aluminum Shifter & Navigation",
           "es-ES": "Cambio R-Tronic y Navegación"
@@ -225,8 +225,8 @@
       },
       {
         "id": "int-seats",
-        "yaw": 0.42,
-        "pitch": -0.15,
+        "yaw": -0.22,
+        "pitch": -0.75,
         "title": {
           "en": "Full Beige Leather Heated Seats",
           "es-ES": "Asientos en Cuero Beige Calefactados"
@@ -236,6 +236,13 @@
           "es-ES": "Habitáculo de no fumador tapizado en cuero beige integral con asientos deportivos eléctricos y calefactados."
         }
       }
-    ]
+    ],
+    "bounds": {
+      "minYaw": -0.95,
+      "maxYaw": 0.95,
+      "minPitch": -0.35,
+      "maxPitch": 0.35,
+      "maxFov": 68
+    }
   }
 }

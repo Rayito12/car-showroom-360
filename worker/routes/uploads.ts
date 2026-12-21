@@ -8,14 +8,29 @@ import {
   verifyImageMagicBytes,
 } from '../lib/crypto';
 import { requireAuth } from './auth';
+import { canAccessDealerVehicleEndpoint } from './cars';
 import { rateLimitMiddleware } from '../middleware/rateLimit';
 
 const PRESIGN_TTL_SECONDS = 300; // 5 minutes
+const UPLOAD_SIG_DOMAIN = 'upload-v1';
 
 export const uploadRoutes = new Hono<{ Bindings: WorkerEnv; Variables: HonoVariables }>();
 
-function sanitizePathSegment(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9._-]/g, '-').replace(/-+/g, '-').slice(0, 80);
+export function sanitizePathSegment(value: string, fallback = 'asset'): string {
+  const cleaned = value
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return cleaned || fallback;
+}
+
+export function isSafeR2ObjectKey(key: string): boolean {
+  if (!key || key.length > 300 || !key.startsWith('tenants/')) return false;
+  if (key.includes('\\') || key.includes('\0') || key.includes('..')) return false;
+  const segments = key.split('/');
+  return segments.every((seg) => seg.length > 0 && seg !== '.' && seg !== '..');
 }
 
 /**
@@ -27,17 +42,21 @@ uploadRoutes.post(
   rateLimitMiddleware('uploads-presign', 150, 300),
   requireAuth,
   async (c) => {
+    c.header('Cache-Control', 'no-store');
     const session = c.get('session')!;
+    if (!canAccessDealerVehicleEndpoint(session.role)) {
+      return c.json({ error: 'forbidden', message: 'Dealer portal access required.' }, 403);
+    }
     if (!c.env.JWT_SECRET) {
       return c.json({ error: 'server_misconfigured', message: 'JWT_SECRET is missing.' }, 503);
     }
 
     const body = await c.req
       .json<{
-        carId?: string;
-        filename?: string;
-        contentType?: string;
-        sizeBytes?: number;
+        carId?: unknown;
+        filename?: unknown;
+        contentType?: unknown;
+        sizeBytes?: unknown;
       }>()
       .catch(() => ({
         carId: undefined,
@@ -46,7 +65,7 @@ uploadRoutes.post(
         sizeBytes: undefined,
       }));
 
-    const contentType = body.contentType?.toLowerCase().trim() ?? '';
+    const contentType = typeof body.contentType === 'string' ? body.contentType.toLowerCase().trim() : '';
     const sizeBytes = Number(body.sizeBytes ?? 0);
 
     if (!ALLOWED_IMAGE_MIMES.has(contentType)) {
@@ -70,13 +89,19 @@ uploadRoutes.post(
       );
     }
 
-    const carId = sanitizePathSegment(body.carId || crypto.randomUUID());
+    const safeTenantId = sanitizePathSegment(session.tenantId, 'tenant');
+    const rawCarId = typeof body.carId === 'string' && body.carId.trim() ? body.carId : crypto.randomUUID();
+    const carId = sanitizePathSegment(rawCarId, 'vehicle');
     const ext = contentType === 'image/webp' ? 'webp' : contentType === 'image/png' ? 'png' : 'jpg';
-    const baseName = sanitizePathSegment(body.filename || `asset-${Date.now()}`).replace(/\.(webp|jpe?g|png)$/i, '');
-    const objectKey = `tenants/${session.tenantId}/cars/${carId}/${baseName}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+    const rawFilename =
+      typeof body.filename === 'string' && body.filename.trim()
+        ? body.filename.replace(/\.(webp|jpe?g|png)$/i, '')
+        : `asset-${Date.now()}`;
+    const baseName = sanitizePathSegment(rawFilename, 'asset');
+    const objectKey = `tenants/${safeTenantId}/cars/${carId}/${baseName}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
     const exp = Math.floor(Date.now() / 1000) + PRESIGN_TTL_SECONDS;
 
-    const payloadToSign = `${objectKey}|${contentType}|${MAX_UPLOAD_BYTES}|${exp}`;
+    const payloadToSign = `${UPLOAD_SIG_DOMAIN}|${objectKey}|${contentType}|${MAX_UPLOAD_BYTES}|${exp}`;
     const sig = await hmacSha256Hex(c.env.JWT_SECRET, payloadToSign);
 
     const origin = new URL(c.req.url).origin;
@@ -100,6 +125,7 @@ uploadRoutes.post(
  * validates real image magic bytes, and writes directly into Cloudflare R2.
  */
 uploadRoutes.put('/put', rateLimitMiddleware('uploads-put', 150, 300), async (c) => {
+  c.header('Cache-Control', 'no-store');
   if (!c.env.JWT_SECRET) {
     return c.json({ error: 'server_misconfigured' }, 503);
   }
@@ -113,16 +139,39 @@ uploadRoutes.put('/put', rateLimitMiddleware('uploads-put', 150, 300), async (c)
     );
   }
 
+  const contentLengthHeader = c.req.header('Content-Length');
+  if (contentLengthHeader) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_UPLOAD_BYTES) {
+      return c.json(
+        {
+          error: 'file_too_large',
+          message: 'Upload rejected: file exceeds the 5 MB maximum limit.',
+        },
+        413,
+      );
+    }
+  }
+
   const key = c.req.query('key') ?? '';
-  const ct = c.req.query('ct') ?? '';
-  const exp = Number(c.req.query('exp') ?? '0');
+  const ct = (c.req.query('ct') ?? '').toLowerCase().trim();
+  const expStr = c.req.query('exp') ?? '';
+  const exp = /^\d+$/.test(expStr) ? Number(expStr) : Number.NaN;
   const sig = c.req.query('sig') ?? '';
 
-  if (!key || !ALLOWED_IMAGE_MIMES.has(ct) || !Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) {
+  if (
+    !isSafeR2ObjectKey(key) ||
+    !ALLOWED_IMAGE_MIMES.has(ct) ||
+    !Number.isSafeInteger(exp) ||
+    exp < Math.floor(Date.now() / 1000)
+  ) {
     return c.json({ error: 'invalid_or_expired_upload_url' }, 403);
   }
 
-  const expectedSig = await hmacSha256Hex(c.env.JWT_SECRET, `${key}|${ct}|${MAX_UPLOAD_BYTES}|${exp}`);
+  const expectedSig = await hmacSha256Hex(
+    c.env.JWT_SECRET,
+    `${UPLOAD_SIG_DOMAIN}|${key}|${ct}|${MAX_UPLOAD_BYTES}|${exp}`,
+  );
   if (!(await timingSafeEqual(sig, expectedSig))) {
     return c.json({ error: 'invalid_upload_signature' }, 403);
   }
@@ -137,21 +186,34 @@ uploadRoutes.put('/put', rateLimitMiddleware('uploads-put', 150, 300), async (c)
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    totalBytes += value.byteLength;
-    if (totalBytes > MAX_UPLOAD_BYTES) {
-      await reader.cancel();
-      return c.json(
-        {
-          error: 'file_too_large',
-          message: 'Upload rejected: file exceeds the 5 MB maximum limit.',
-        },
-        413,
-      );
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_UPLOAD_BYTES) {
+        await reader.cancel().catch(() => {});
+        return c.json(
+          {
+            error: 'file_too_large',
+            message: 'Upload rejected: file exceeds the 5 MB maximum limit.',
+          },
+          413,
+        );
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'upload_stream_read_failed',
+        requestId: c.get('requestId'),
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return c.json({ error: 'upload_stream_interrupted' }, 400);
   }
 
   if (totalBytes === 0) {

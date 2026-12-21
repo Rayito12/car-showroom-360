@@ -200,8 +200,8 @@
     "hotspots": [
       {
         "id": "int-odometer",
-        "yaw": -0.22,
-        "pitch": 0.08,
+        "yaw": -0.72,
+        "pitch": 0.5,
         "title": {
           "en": "Instrument Cluster & Odometer",
           "es-ES": "Cuadro e Instrumentación"
@@ -213,8 +213,8 @@
       },
       {
         "id": "int-infotainment",
-        "yaw": 0.24,
-        "pitch": -0.05,
+        "yaw": 0.7,
+        "pitch": -0.13,
         "title": {
           "en": "Center Stack, A/C & City Mode",
           "es-ES": "Consola, A/C y Modo City"
@@ -224,6 +224,13 @@
           "es-ES": "Palanca de 5 velocidades elevada, aire acondicionado, radio CD/MP3, elevalunas eléctricos y dirección asistida Dualdrive City."
         }
       }
-    ]
+    ],
+    "bounds": {
+      "minYaw": -0.95,
+      "maxYaw": 0.95,
+      "minPitch": -0.35,
+      "maxPitch": 0.35,
+      "maxFov": 68
+    }
   }
 }

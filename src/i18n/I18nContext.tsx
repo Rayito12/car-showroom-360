@@ -1,14 +1,26 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Locale, LocalizedText } from '../types/car';
 import { en } from './en';
 import { esES } from './es-ES';
 
 const STORAGE_KEY = 'car-showroom-360:locale';
 
+// Compile-time structural parity guard between `en` and `esES` dictionaries
+type DeepWiden<T> = T extends (...args: infer A) => string
+  ? (...args: A) => string
+  : T extends Record<string, unknown>
+    ? { readonly [K in keyof T]: DeepWiden<T[K]> }
+    : string;
+
+const _assertEnMatchesEs: DeepWiden<typeof esES> = en;
+const _assertEsMatchesEn: DeepWiden<typeof en> = esES;
+void _assertEnMatchesEs;
+void _assertEsMatchesEn;
+
 export function resolveLocalizedText(value: LocalizedText | undefined, locale: Locale): string {
   if (!value) return '';
   if (typeof value === 'string') return value;
-  return value[locale] ?? value.en ?? value['es-ES'] ?? '';
+  return value[locale] || value.en || value['es-ES'] || '';
 }
 
 export function formatCurrencyEur(amount: number, locale: Locale): string {
@@ -34,21 +46,27 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 
 function detectInitialLocale(): Locale {
   if (typeof window === 'undefined') return 'en';
-  const params = new URLSearchParams(window.location.search);
-  const queryLang = params.get('lang')?.toLowerCase();
-  if (queryLang === 'es' || queryLang === 'es-es') return 'es-ES';
-  if (queryLang === 'en') return 'en';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const queryLang = params.get('lang')?.toLowerCase();
+    if (queryLang === 'es' || queryLang === 'es-es') return 'es-ES';
+    if (queryLang === 'en') return 'en';
 
-  const saved = window.localStorage.getItem(STORAGE_KEY);
-  if (saved === 'en' || saved === 'es-ES') return saved;
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved === 'en' || saved === 'es-ES') return saved;
+  } catch {
+    // ignore storage/URL errors in restricted iframe or private contexts
+  }
 
-  return navigator.language.toLowerCase().startsWith('es') ? 'es-ES' : 'en';
+  return typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('es')
+    ? 'es-ES'
+    : 'en';
 }
 
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [locale, setLocaleState] = useState<Locale>(detectInitialLocale);
 
-  const setLocale = (next: Locale) => {
+  const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, next);
@@ -58,7 +76,7 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // ignore storage errors in restricted contexts
     }
-  };
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -71,7 +89,7 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
       t: locale === 'es-ES' ? esES : en,
       localize: (v) => resolveLocalizedText(v, locale),
     }),
-    [locale],
+    [locale, setLocale],
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

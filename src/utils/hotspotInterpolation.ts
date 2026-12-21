@@ -19,8 +19,18 @@ export function resolveHotspotPosition(
   frameCount: number,
   maxGap = 6,
 ): ResolvedHotspotPosition {
+  if (!Number.isFinite(frameCount) || frameCount < 1 || !Number.isFinite(frame)) {
+    return { visible: false, x: 50, y: 50, opacity: 0 };
+  }
+
   if (hotspot.mode === 'pinned') {
-    const [x, y] = hotspot.position ?? [50, 50];
+    const [x, y] =
+      Array.isArray(hotspot.position) &&
+      hotspot.position.length >= 2 &&
+      Number.isFinite(hotspot.position[0]) &&
+      Number.isFinite(hotspot.position[1])
+        ? hotspot.position
+        : [50, 50];
     if (hotspot.visibleFrames) {
       const [start, end] = hotspot.visibleFrames;
       const inRange =
@@ -36,13 +46,22 @@ export function resolveHotspotPosition(
   if (!kf) return { visible: false, x: 50, y: 50, opacity: 0 };
 
   const exact = kf[String(frame)];
-  if (exact) {
+  if (
+    Array.isArray(exact) &&
+    exact.length >= 2 &&
+    Number.isFinite(exact[0]) &&
+    Number.isFinite(exact[1])
+  ) {
     return { visible: true, x: exact[0], y: exact[1], opacity: 1 };
   }
 
   const keys = Object.keys(kf)
     .map((k) => Number(k))
-    .filter((n) => Number.isFinite(n) && n >= 1 && n <= frameCount)
+    .filter((n) => {
+      if (!Number.isFinite(n) || n < 1 || n > frameCount) return false;
+      const pt = kf[String(n)];
+      return Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1]);
+    })
     .sort((a, b) => a - b);
 
   if (keys.length === 0) {
@@ -80,6 +99,18 @@ export function resolveHotspotPosition(
   const t = prevDist / span;
   const p1 = kf[String(prevKey)];
   const p2 = kf[String(nextKey)];
+  if (
+    !Array.isArray(p1) ||
+    !Array.isArray(p2) ||
+    p1.length < 2 ||
+    p2.length < 2 ||
+    !Number.isFinite(p1[0]) ||
+    !Number.isFinite(p1[1]) ||
+    !Number.isFinite(p2[0]) ||
+    !Number.isFinite(p2[1])
+  ) {
+    return { visible: false, x: 50, y: 50, opacity: 0 };
+  }
 
   return {
     visible: true,

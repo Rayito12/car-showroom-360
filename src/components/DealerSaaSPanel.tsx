@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BadgeEuro,
   CheckCircle2,
@@ -30,6 +30,55 @@ interface DealerSaaSPanelProps {
   refreshTrigger?: number;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const MAX_PRICE_EUR = 100_000_000;
+
+async function readJsonSafe<T>(res: Response): Promise<T | null> {
+  const ct = res.headers?.get?.('content-type') ?? '';
+  if (ct && !ct.toLowerCase().includes('application/json')) {
+    return null;
+  }
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+function parseValidPrice(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) return null;
+  const rounded = Math.round(num);
+  if (rounded <= 0 || rounded > MAX_PRICE_EUR) return null;
+  return rounded;
+}
+
+function isValidCtaUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.includes('\\')) {
+    return true;
+  }
+  try {
+    const u = new URL(trimmed);
+    return (
+      u.protocol === 'https:' ||
+      u.protocol === 'mailto:' ||
+      u.protocol === 'tel:' ||
+      (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
   onAuthChange,
   onInventoryChanged,
@@ -45,6 +94,7 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
   const [email, setEmail] = useState('');
   const [authMsg, setAuthMsg] = useState<string | null>(null);
   const [sendingLink, setSendingLink] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   // Price editor state
   const [editingPriceCarId, setEditingPriceCarId] = useState<string | null>(null);
@@ -52,8 +102,13 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
   const [draftShowOffer, setDraftShowOffer] = useState<boolean>(false);
   const [savingPrice, setSavingPrice] = useState(false);
 
-  // 2-step delete confirmation state
+  // Status / delete / team / branding busy states
+  const [updatingStatusCarIds, setUpdatingStatusCarIds] = useState<Set<string>>(() => new Set());
   const [confirmDeleteCarId, setConfirmDeleteCarId] = useState<string | null>(null);
+  const [deletingCarIds, setDeletingCarIds] = useState<Set<string>>(() => new Set());
+  const [savingBranding, setSavingBranding] = useState(false);
+  const [addingUser, setAddingUser] = useState(false);
+  const [busyUserIds, setBusyUserIds] = useState<Set<string>>(() => new Set());
 
   // Owner-only branding form state
   const [brandName, setBrandName] = useState('Madrid Ocasión VO');
@@ -64,48 +119,181 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
+  // Lifecycle & concurrency guards
+  const mountedRef = useRef(true);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
+  const actionControllersRef = useRef<Set<AbortController>>(new Set());
+  const activeTenantSlugRef = useRef<string | null>(null);
+  const brandingDirtyRef = useRef(false);
+
+  const sendingLinkRef = useRef(false);
+  const loggingOutRef = useRef(false);
+  const savingPriceRef = useRef(false);
+  const updatingStatusIdsRef = useRef<Set<string>>(new Set());
+  const deletingCarIdsRef = useRef<Set<string>>(new Set());
+  const savingBrandingRef = useRef(false);
+  const addingUserRef = useRef(false);
+  const busyUserIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const controllers = actionControllersRef.current;
+    return () => {
+      mountedRef.current = false;
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = null;
+      for (const ctrl of controllers) {
+        ctrl.abort();
+      }
+      controllers.clear();
+    };
+  }, []);
+
+  const createActionController = () => {
+    const controller = new AbortController();
+    actionControllersRef.current.add(controller);
+    return {
+      controller,
+      release: () => {
+        actionControllersRef.current.delete(controller);
+      },
+    };
+  };
+
+  const resetSignedOutState = useCallback(
+    (clearMessages = false) => {
+      activeTenantSlugRef.current = null;
+      brandingDirtyRef.current = false;
+      setSession(null);
+      setCars([]);
+      setTeamUsers([]);
+      setEditingPriceCarId(null);
+      setConfirmDeleteCarId(null);
+      if (clearMessages) {
+        setStatusNotice(null);
+        setErrorNotice(null);
+        setAuthMsg(null);
+      }
+      onAuthChange?.(null);
+    },
+    [onAuthChange],
+  );
+
   const isOwner = isOwnerRole(session?.user.role);
 
   const loadDealerState = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
+
     try {
-      const meRes = await fetch('/api/auth/me', { credentials: 'include' });
+      const meRes = await fetch('/api/auth/me', {
+        credentials: 'include',
+        signal: controller.signal,
+      });
+
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+
       if (!meRes.ok) {
-        setSession(null);
-        setCars([]);
-        setTeamUsers([]);
-        onAuthChange?.(null);
+        resetSignedOutState(false);
         return;
       }
-      const meData = (await meRes.json()) as DealerSessionResponse;
-      setSession(meData);
-      onAuthChange?.(meData);
-      setBrandName(meData.tenant.name);
-      setAccentColor(meData.tenant.accentColor || '#c8a24f');
-      setCtaLabel(meData.tenant.ctaLabel || 'Contact / Book Test Drive');
-      setCtaUrl(meData.tenant.ctaUrl || '');
+
+      const meData = await readJsonSafe<DealerSessionResponse>(meRes);
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+
+      if (!meData || !meData.user?.id || !meData.tenant?.slug) {
+        resetSignedOutState(false);
+        return;
+      }
 
       const ownerSession = isOwnerRole(meData.user.role);
       const [carsRes, usersRes] = await Promise.all([
-        fetch('/api/dealer/cars', { credentials: 'include' }),
-        ownerSession ? fetch('/api/dealer/users', { credentials: 'include' }) : Promise.resolve(null),
+        fetch('/api/dealer/cars', { credentials: 'include', signal: controller.signal }),
+        ownerSession
+          ? fetch('/api/dealer/users', { credentials: 'include', signal: controller.signal })
+          : Promise.resolve(null),
       ]);
 
-      if (carsRes.ok) {
-        const carsData = (await carsRes.json()) as { cars: CarConfig[] };
-        setCars(carsData.cars);
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+
+      if (carsRes.status === 401 || usersRes?.status === 401) {
+        resetSignedOutState(false);
+        return;
       }
-      if (usersRes && usersRes.ok) {
-        const usersData = (await usersRes.json()) as {
-          users: Array<{ id: string; email: string; role: string }>;
-        };
+
+      if (!carsRes.ok) {
+        const carsErr = await readJsonSafe<{ message?: string }>(carsRes);
+        if (mountedRef.current && seq === loadSeqRef.current) {
+          setErrorNotice(carsErr?.message || t.showroom.loadError);
+        }
+      }
+
+      const carsData = carsRes.ok
+        ? await readJsonSafe<{
+            cars?: CarConfig[];
+            slots?: { active?: number; max?: number };
+          }>(carsRes)
+        : null;
+
+      const usersData =
+        usersRes && usersRes.ok
+          ? await readJsonSafe<{
+              users?: Array<{ id: string; email: string; role: string }>;
+            }>(usersRes)
+          : null;
+
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+
+      const syncedSession: DealerSessionResponse = {
+        ...meData,
+        tenant: {
+          ...meData.tenant,
+          activeSlots: carsData?.slots?.active ?? meData.tenant.activeSlots,
+          maxCarSlots: carsData?.slots?.max ?? meData.tenant.maxCarSlots,
+        },
+      };
+
+      const tenantChanged = activeTenantSlugRef.current !== syncedSession.tenant.slug;
+      activeTenantSlugRef.current = syncedSession.tenant.slug;
+      setSession(syncedSession);
+      onAuthChange?.(syncedSession);
+
+      if (tenantChanged || !brandingDirtyRef.current) {
+        brandingDirtyRef.current = false;
+        setBrandName(syncedSession.tenant.name);
+        setAccentColor(syncedSession.tenant.accentColor || '#c8a24f');
+        setCtaLabel(syncedSession.tenant.ctaLabel || 'Contact / Book Test Drive');
+        setCtaUrl(syncedSession.tenant.ctaUrl || '');
+      }
+
+      if (Array.isArray(carsData?.cars)) {
+        const nextCars = carsData.cars;
+        setCars(nextCars);
+        setEditingPriceCarId((prev) =>
+          prev && nextCars.some((c) => c.id === prev) ? prev : null,
+        );
+        setConfirmDeleteCarId((prev) =>
+          prev && nextCars.some((c) => c.id === prev) ? prev : null,
+        );
+      }
+
+      if (ownerSession && Array.isArray(usersData?.users)) {
         setTeamUsers(usersData.users);
       } else if (!ownerSession) {
         setTeamUsers([]);
       }
-    } catch {
+    } catch (err) {
+      if (isAbortError(err)) return;
       // Static-only local dev fallback
+    } finally {
+      if (loadAbortRef.current === controller) {
+        loadAbortRef.current = null;
+      }
     }
-  }, [onAuthChange]);
+  }, [onAuthChange, resetSignedOutState, t.showroom.loadError]);
 
   useEffect(() => {
     void loadDealerState();
@@ -119,62 +307,156 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
 
   const handleRequestMagicLink = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (sendingLinkRef.current) return;
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_RE.test(cleanEmail) || cleanEmail.length > 254) {
+      setAuthMsg(t.dealer.authorizeError);
+      return;
+    }
+
+    sendingLinkRef.current = true;
     setSendingLink(true);
     setAuthMsg(null);
+    const { controller, release } = createActionController();
+
     try {
       const res = await fetch('/api/auth/magic-link', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email: cleanEmail }),
+        signal: controller.signal,
       });
-      const data = (await res.json()) as { message?: string; error?: string };
-      setAuthMsg(data.message || data.error || t.dealer.magicLinkSentFallback);
-    } catch {
+      const data = await readJsonSafe<{ message?: string; error?: string }>(res);
+      if (!mountedRef.current) return;
+
+      if (!res.ok) {
+        setAuthMsg(data?.message || data?.error || t.dealer.magicLinkUnavailable);
+        return;
+      }
+      setAuthMsg(data?.message || t.dealer.magicLinkSentFallback);
+    } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
       setAuthMsg(t.dealer.magicLinkUnavailable);
     } finally {
-      setSendingLink(false);
+      release();
+      sendingLinkRef.current = false;
+      if (mountedRef.current) {
+        setSendingLink(false);
+      }
     }
   };
 
   const handleLogout = async () => {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
-    setSession(null);
-    setCars([]);
-    setTeamUsers([]);
-    onAuthChange?.(null);
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
+    setLoggingOut(true);
+
+    // Invalidate any in-flight refresh before signing out
+    loadSeqRef.current += 1;
+    loadAbortRef.current?.abort();
+    loadAbortRef.current = null;
+    for (const ctrl of actionControllersRef.current) {
+      ctrl.abort();
+    }
+    actionControllersRef.current.clear();
+
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
+    } finally {
+      loggingOutRef.current = false;
+      if (mountedRef.current) {
+        setLoggingOut(false);
+        resetSignedOutState(true);
+      }
+    }
   };
 
   const handleStatusChange = async (
-    carId: string,
+    car: CarConfig,
     nextStatus: 'active' | 'reserved' | 'sold',
   ) => {
-    setStatusNotice(null);
-    setErrorNotice(null);
-    const res = await fetch(`/api/dealer/cars/${encodeURIComponent(carId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ status: nextStatus }),
-    });
-    const data = (await res.json()) as { message?: string };
-    if (!res.ok) {
-      setErrorNotice(data.message || t.dealer.statusUpdateError);
+    const currentStatus = car.status ?? 'active';
+    if (
+      currentStatus === nextStatus ||
+      updatingStatusIdsRef.current.has(car.id) ||
+      deletingCarIdsRef.current.has(car.id)
+    ) {
       return;
     }
-    const label =
-      nextStatus === 'sold'
-        ? t.status.sold
-        : nextStatus === 'reserved'
-          ? t.status.reserved
-          : t.status.available;
-    setStatusNotice(t.dealer.statusUpdated(label));
-    await loadDealerState();
-    onInventoryChanged?.();
+
+    updatingStatusIdsRef.current.add(car.id);
+    setUpdatingStatusCarIds((prev) => {
+      const next = new Set(prev);
+      next.add(car.id);
+      return next;
+    });
+    setStatusNotice(null);
+    setErrorNotice(null);
+    const { controller, release } = createActionController();
+
+    try {
+      const res = await fetch(`/api/dealer/cars/${encodeURIComponent(car.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        signal: controller.signal,
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      if (res.status === 401) {
+        resetSignedOutState(true);
+        return;
+      }
+
+      const data = await readJsonSafe<{ message?: string }>(res);
+      if (!res.ok) {
+        setErrorNotice(data?.message || t.dealer.statusUpdateError);
+        return;
+      }
+
+      const label =
+        nextStatus === 'sold'
+          ? t.status.sold
+          : nextStatus === 'reserved'
+            ? t.status.reserved
+            : t.status.available;
+      setStatusNotice(t.dealer.statusUpdated(label));
+      await loadDealerState();
+      if (mountedRef.current && !controller.signal.aborted) {
+        onInventoryChanged?.();
+      }
+    } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
+      setErrorNotice(t.dealer.statusUpdateError);
+    } finally {
+      release();
+      updatingStatusIdsRef.current.delete(car.id);
+      if (mountedRef.current) {
+        setUpdatingStatusCarIds((prev) => {
+          if (!prev.has(car.id)) return prev;
+          const next = new Set(prev);
+          next.delete(car.id);
+          return next;
+        });
+      }
+    }
   };
 
   const openPriceEditor = (car: CarConfig) => {
+    if (
+      savingPriceRef.current ||
+      updatingStatusIdsRef.current.has(car.id) ||
+      deletingCarIdsRef.current.has(car.id)
+    ) {
+      return;
+    }
     setStatusNotice(null);
     setErrorNotice(null);
+    if (confirmDeleteCarId === car.id) {
+      setConfirmDeleteCarId(null);
+    }
     if (editingPriceCarId === car.id) {
       setEditingPriceCarId(null);
       return;
@@ -185,173 +467,390 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
   };
 
   const handleSavePrice = async (car: CarConfig) => {
-    const parsedPrice = Math.round(Number(draftPriceEur));
-    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+    if (savingPriceRef.current || deletingCarIdsRef.current.has(car.id)) return;
+    const parsedPrice = parseValidPrice(draftPriceEur);
+    if (parsedPrice === null) {
       setErrorNotice(t.dealer.priceUpdateError);
       return;
     }
 
+    savingPriceRef.current = true;
     setSavingPrice(true);
     setStatusNotice(null);
     setErrorNotice(null);
+    const { controller, release } = createActionController();
 
     const isPriceDrop = parsedPrice < car.priceEur;
     const isKeepingExistingOffer =
       parsedPrice === car.priceEur &&
       Boolean(car.showPriceDrop) &&
       Boolean(car.previousPriceEur && car.previousPriceEur > car.priceEur);
-    const showPriceDrop = (isPriceDrop || isKeepingExistingOffer) ? draftShowOffer : false;
+    const showPriceDrop = isPriceDrop || isKeepingExistingOffer ? draftShowOffer : false;
 
     try {
       const res = await fetch(`/api/dealer/cars/${encodeURIComponent(car.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
+        signal: controller.signal,
         body: JSON.stringify({
           priceEur: parsedPrice,
           showPriceDrop,
         }),
       });
-      const data = (await res.json()) as { message?: string; showPriceDrop?: boolean };
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      if (res.status === 401) {
+        resetSignedOutState(true);
+        return;
+      }
+
+      const data = await readJsonSafe<{ message?: string; showPriceDrop?: boolean }>(res);
       if (!res.ok) {
-        setErrorNotice(data.message || t.dealer.priceUpdateError);
+        setErrorNotice(data?.message || t.dealer.priceUpdateError);
         return;
       }
 
       setEditingPriceCarId(null);
       setStatusNotice(
-        data.showPriceDrop ? t.dealer.priceSavedOffer : t.dealer.priceSavedSilent,
+        data?.showPriceDrop ? t.dealer.priceSavedOffer : t.dealer.priceSavedSilent,
       );
       await loadDealerState();
-      onInventoryChanged?.();
-    } catch {
+      if (mountedRef.current && !controller.signal.aborted) {
+        onInventoryChanged?.();
+      }
+    } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
       setErrorNotice(t.dealer.priceUpdateError);
     } finally {
-      setSavingPrice(false);
+      release();
+      savingPriceRef.current = false;
+      if (mountedRef.current) {
+        setSavingPrice(false);
+      }
     }
   };
 
   const handleClearOfferBadge = async (carId: string) => {
+    if (savingPriceRef.current || deletingCarIdsRef.current.has(carId)) return;
+    savingPriceRef.current = true;
     setSavingPrice(true);
     setStatusNotice(null);
     setErrorNotice(null);
+    const { controller, release } = createActionController();
+
     try {
       const res = await fetch(`/api/dealer/cars/${encodeURIComponent(carId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
+        signal: controller.signal,
         body: JSON.stringify({ showPriceDrop: false }),
       });
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      if (res.status === 401) {
+        resetSignedOutState(true);
+        return;
+      }
+
       if (!res.ok) {
-        setErrorNotice(t.dealer.priceUpdateError);
+        const data = await readJsonSafe<{ message?: string }>(res);
+        setErrorNotice(data?.message || t.dealer.priceUpdateError);
         return;
       }
       setEditingPriceCarId(null);
       setStatusNotice(t.dealer.priceSavedSilent);
       await loadDealerState();
-      onInventoryChanged?.();
-    } catch {
+      if (mountedRef.current && !controller.signal.aborted) {
+        onInventoryChanged?.();
+      }
+    } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
       setErrorNotice(t.dealer.priceUpdateError);
     } finally {
-      setSavingPrice(false);
+      release();
+      savingPriceRef.current = false;
+      if (mountedRef.current) {
+        setSavingPrice(false);
+      }
     }
   };
 
   const handleConfirmDelete = async (carId: string) => {
-    setStatusNotice(null);
-    setErrorNotice(null);
-    const res = await fetch(`/api/dealer/cars/${encodeURIComponent(carId)}`, {
-      method: 'DELETE',
-      credentials: 'include',
-    });
-    if (!res.ok) {
-      setErrorNotice(t.dealer.deleteError);
+    if (
+      deletingCarIdsRef.current.has(carId) ||
+      updatingStatusIdsRef.current.has(carId) ||
+      (savingPriceRef.current && editingPriceCarId === carId)
+    ) {
       return;
     }
-    setConfirmDeleteCarId(null);
-    if (editingPriceCarId === carId) setEditingPriceCarId(null);
-    setStatusNotice(t.dealer.deletedNotice);
-    await loadDealerState();
-    onInventoryChanged?.();
+    deletingCarIdsRef.current.add(carId);
+    setDeletingCarIds((prev) => {
+      const next = new Set(prev);
+      next.add(carId);
+      return next;
+    });
+    setStatusNotice(null);
+    setErrorNotice(null);
+    const { controller, release } = createActionController();
+
+    try {
+      const res = await fetch(`/api/dealer/cars/${encodeURIComponent(carId)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        signal: controller.signal,
+      });
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      if (res.status === 401) {
+        resetSignedOutState(true);
+        return;
+      }
+
+      if (!res.ok) {
+        const data = await readJsonSafe<{ message?: string }>(res);
+        setErrorNotice(data?.message || t.dealer.deleteError);
+        return;
+      }
+      setConfirmDeleteCarId((prev) => (prev === carId ? null : prev));
+      setEditingPriceCarId((prev) => (prev === carId ? null : prev));
+      setStatusNotice(t.dealer.deletedNotice);
+      await loadDealerState();
+      if (mountedRef.current && !controller.signal.aborted) {
+        onInventoryChanged?.();
+      }
+    } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
+      setErrorNotice(t.dealer.deleteError);
+    } finally {
+      release();
+      deletingCarIdsRef.current.delete(carId);
+      if (mountedRef.current) {
+        setDeletingCarIds((prev) => {
+          if (!prev.has(carId)) return prev;
+          const next = new Set(prev);
+          next.delete(carId);
+          return next;
+        });
+      }
+    }
   };
 
   const handleSaveBranding = async (e: React.FormEvent) => {
     e.preventDefault();
-    setStatusNotice(null);
-    setErrorNotice(null);
-    const res = await fetch('/api/dealer/branding', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        name: brandName,
-        accentColor,
-        ctaLabel,
-        ctaUrl,
-      }),
-    });
-    if (!res.ok) {
+    if (savingBrandingRef.current) return;
+
+    const cleanName = brandName.trim();
+    const cleanCtaLabel = ctaLabel.trim();
+    const cleanCtaUrl = ctaUrl.trim();
+    if (
+      !cleanName ||
+      !cleanCtaLabel ||
+      !HEX_COLOR_RE.test(accentColor) ||
+      (cleanCtaUrl && !isValidCtaUrl(cleanCtaUrl))
+    ) {
       setErrorNotice(t.dealer.brandingSaveError);
       return;
     }
-    setStatusNotice(t.dealer.brandingSavedNotice);
-    await loadDealerState();
+
+    savingBrandingRef.current = true;
+    setSavingBranding(true);
+    setStatusNotice(null);
+    setErrorNotice(null);
+    const { controller, release } = createActionController();
+
+    try {
+      const res = await fetch('/api/dealer/branding', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        signal: controller.signal,
+        body: JSON.stringify({
+          name: cleanName,
+          accentColor,
+          ctaLabel: cleanCtaLabel,
+          ctaUrl: cleanCtaUrl,
+        }),
+      });
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      if (res.status === 401) {
+        resetSignedOutState(true);
+        return;
+      }
+
+      if (!res.ok) {
+        const data = await readJsonSafe<{ message?: string }>(res);
+        setErrorNotice(data?.message || t.dealer.brandingSaveError);
+        return;
+      }
+      brandingDirtyRef.current = false;
+      setStatusNotice(t.dealer.brandingSavedNotice);
+      await loadDealerState();
+    } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
+      setErrorNotice(t.dealer.brandingSaveError);
+    } finally {
+      release();
+      savingBrandingRef.current = false;
+      if (mountedRef.current) {
+        setSavingBranding(false);
+      }
+    }
   };
 
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    setStatusNotice(null);
-    setErrorNotice(null);
-    const res = await fetch('/api/dealer/users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ email: newMemberEmail, role: newMemberRole }),
-    });
-    const data = (await res.json()) as { message?: string; email?: string };
-    if (!res.ok) {
-      setErrorNotice(data.message || t.dealer.authorizeError);
+    if (addingUserRef.current) return;
+
+    const cleanEmail = newMemberEmail.trim().toLowerCase();
+    if (!EMAIL_RE.test(cleanEmail) || cleanEmail.length > 254) {
+      setErrorNotice(t.dealer.authorizeError);
       return;
     }
-    setNewMemberEmail('');
-    setNewMemberRole('customer');
-    setStatusNotice(t.dealer.authorizedNotice(data.email || newMemberEmail));
-    await loadDealerState();
+
+    addingUserRef.current = true;
+    setAddingUser(true);
+    setStatusNotice(null);
+    setErrorNotice(null);
+    const { controller, release } = createActionController();
+
+    try {
+      const res = await fetch('/api/dealer/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        signal: controller.signal,
+        body: JSON.stringify({ email: cleanEmail, role: newMemberRole }),
+      });
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      if (res.status === 401) {
+        resetSignedOutState(true);
+        return;
+      }
+
+      const data = await readJsonSafe<{ message?: string; email?: string }>(res);
+      if (!res.ok) {
+        setErrorNotice(data?.message || t.dealer.authorizeError);
+        return;
+      }
+      setNewMemberEmail('');
+      setNewMemberRole('customer');
+      setStatusNotice(t.dealer.authorizedNotice(data?.email || cleanEmail));
+      await loadDealerState();
+    } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
+      setErrorNotice(t.dealer.authorizeError);
+    } finally {
+      release();
+      addingUserRef.current = false;
+      if (mountedRef.current) {
+        setAddingUser(false);
+      }
+    }
   };
 
   const handleToggleUserRole = async (id: string, currentRole: string) => {
+    if (busyUserIdsRef.current.has(id)) return;
+    busyUserIdsRef.current.add(id);
+    setBusyUserIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
     setStatusNotice(null);
     setErrorNotice(null);
+    const { controller, release } = createActionController();
+
     const nextRole = isOwnerRole(currentRole) ? 'customer' : 'owner';
-    const res = await fetch(`/api/dealer/users/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ role: nextRole }),
-    });
-    const data = (await res.json()) as { message?: string };
-    if (!res.ok) {
-      setErrorNotice(data.message || t.dealer.authorizeError);
-      return;
+    try {
+      const res = await fetch(`/api/dealer/users/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        signal: controller.signal,
+        body: JSON.stringify({ role: nextRole }),
+      });
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      if (res.status === 401) {
+        resetSignedOutState(true);
+        return;
+      }
+
+      const data = await readJsonSafe<{ message?: string }>(res);
+      if (!res.ok) {
+        setErrorNotice(data?.message || t.dealer.authorizeError);
+        return;
+      }
+      setStatusNotice(t.dealer.roleUpdatedNotice);
+      await loadDealerState();
+    } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
+      setErrorNotice(t.dealer.authorizeError);
+    } finally {
+      release();
+      busyUserIdsRef.current.delete(id);
+      if (mountedRef.current) {
+        setBusyUserIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
     }
-    setStatusNotice(t.dealer.roleUpdatedNotice);
-    await loadDealerState();
   };
 
   const handleRemoveUser = async (id: string) => {
+    if (busyUserIdsRef.current.has(id)) return;
+    busyUserIdsRef.current.add(id);
+    setBusyUserIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
     setStatusNotice(null);
     setErrorNotice(null);
-    const res = await fetch(`/api/dealer/users/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      credentials: 'include',
-    });
-    const data = (await res.json()) as { message?: string };
-    if (!res.ok) {
-      setErrorNotice(data.message || t.dealer.removeUserError);
-      return;
+    const { controller, release } = createActionController();
+
+    try {
+      const res = await fetch(`/api/dealer/users/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        signal: controller.signal,
+      });
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      if (res.status === 401) {
+        resetSignedOutState(true);
+        return;
+      }
+
+      const data = await readJsonSafe<{ message?: string }>(res);
+      if (!res.ok) {
+        setErrorNotice(data?.message || t.dealer.removeUserError);
+        return;
+      }
+      setStatusNotice(t.dealer.removedUserNotice);
+      await loadDealerState();
+    } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
+      setErrorNotice(t.dealer.removeUserError);
+    } finally {
+      release();
+      busyUserIdsRef.current.delete(id);
+      if (mountedRef.current) {
+        setBusyUserIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
     }
-    setStatusNotice(t.dealer.removedUserNotice);
-    await loadDealerState();
   };
 
   return (
@@ -394,8 +893,9 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
           {session && (
             <button
               type="button"
+              disabled={loggingOut}
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-zinc-300 hover:border-[#c8a24f] hover:text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-zinc-300 hover:border-[#c8a24f] hover:text-white disabled:opacity-50 cursor-pointer"
             >
               <LogOut className="h-3.5 w-3.5" />
               {t.dealer.signOut}
@@ -451,8 +951,11 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                 {cars.map((car) => {
                   const isEditingPrice = editingPriceCarId === car.id;
                   const isConfirmingDelete = confirmDeleteCarId === car.id;
-                  const parsedDraftPrice = Math.round(Number(draftPriceEur));
-                  const isValidDraftPrice = Number.isFinite(parsedDraftPrice) && parsedDraftPrice > 0;
+                  const isUpdatingStatus = updatingStatusCarIds.has(car.id);
+                  const isDeleting = deletingCarIds.has(car.id);
+                  const isPriceSavingThisCar = savingPrice && isEditingPrice;
+                  const parsedDraftPrice = parseValidPrice(draftPriceEur);
+                  const isValidDraftPrice = parsedDraftPrice !== null;
                   const isPriceDrop = isValidDraftPrice && parsedDraftPrice < car.priceEur;
                   const isKeepingSameOffer =
                     isValidDraftPrice &&
@@ -509,9 +1012,10 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                             <button
                               key={st.key}
                               type="button"
-                              onClick={() => handleStatusChange(car.id, st.key)}
-                              className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-wider transition cursor-pointer ${
-                                car.status === st.key
+                              disabled={isUpdatingStatus || isDeleting || isPriceSavingThisCar}
+                              onClick={() => handleStatusChange(car, st.key)}
+                              className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-wider transition disabled:opacity-50 cursor-pointer ${
+                                (car.status ?? 'active') === st.key
                                   ? 'bg-[#c8a24f] text-black'
                                   : 'border border-white/10 text-zinc-400 hover:border-[#c8a24f]/50 hover:text-white'
                               }`}
@@ -522,8 +1026,9 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
 
                           <button
                             type="button"
+                            disabled={isUpdatingStatus || isDeleting || savingPrice}
                             onClick={() => openPriceEditor(car)}
-                            className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[10px] font-semibold uppercase tracking-wider transition cursor-pointer ${
+                            className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[10px] font-semibold uppercase tracking-wider transition disabled:opacity-50 cursor-pointer ${
                               isEditingPrice
                                 ? 'border-[#c8a24f] bg-[#c8a24f]/15 text-[#f0d890]'
                                 : 'border-white/15 text-zinc-300 hover:border-[#c8a24f]/60 hover:text-white'
@@ -536,9 +1041,13 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                           {!isConfirmingDelete ? (
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteCarId(car.id)}
+                              disabled={isUpdatingStatus || isDeleting || isPriceSavingThisCar}
+                              onClick={() => {
+                                if (editingPriceCarId === car.id) setEditingPriceCarId(null);
+                                setConfirmDeleteCarId(car.id);
+                              }}
                               title={t.dealer.deleteBtn}
-                              className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-rose-400 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
                             >
                               <Trash2 className="h-3 w-3" />
                               {t.dealer.deleteBtn}
@@ -550,15 +1059,17 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                               </span>
                               <button
                                 type="button"
+                                disabled={isUpdatingStatus || isDeleting || isPriceSavingThisCar}
                                 onClick={() => handleConfirmDelete(car.id)}
-                                className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-400 cursor-pointer"
+                                className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-400 disabled:opacity-50 cursor-pointer"
                               >
                                 {t.dealer.confirmDeleteBtn}
                               </button>
                               <button
                                 type="button"
+                                disabled={isDeleting}
                                 onClick={() => setConfirmDeleteCarId(null)}
-                                className="text-[10px] text-zinc-300 hover:text-white cursor-pointer"
+                                className="text-[10px] text-zinc-300 hover:text-white disabled:opacity-50 cursor-pointer"
                               >
                                 {t.dealer.cancelBtn}
                               </button>
@@ -578,6 +1089,7 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                               <input
                                 type="number"
                                 min={1}
+                                max={MAX_PRICE_EUR}
                                 step={50}
                                 value={draftPriceEur}
                                 onChange={(e) => setDraftPriceEur(e.target.value)}
@@ -681,8 +1193,9 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
+                                disabled={savingPrice}
                                 onClick={() => setEditingPriceCarId(null)}
-                                className="rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-zinc-300 hover:text-white cursor-pointer"
+                                className="rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-zinc-300 hover:text-white disabled:opacity-50 cursor-pointer"
                               >
                                 {t.dealer.cancelBtn}
                               </button>
@@ -720,6 +1233,7 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
             <div className="flex flex-wrap gap-2">
               {teamUsers.map((u) => {
                 const userIsOwner = isOwnerRole(u.role);
+                const isBusy = busyUserIds.has(u.id);
                 return (
                   <div
                     key={u.id}
@@ -733,16 +1247,18 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                       <>
                         <button
                           type="button"
+                          disabled={isBusy}
                           onClick={() => handleToggleUserRole(u.id, u.role)}
-                          className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-zinc-400 hover:border-[#c8a24f]/50 hover:text-white cursor-pointer"
+                          className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-zinc-400 hover:border-[#c8a24f]/50 hover:text-white disabled:opacity-50 cursor-pointer"
                         >
                           {userIsOwner ? t.dealer.switchRoleToCustomer : t.dealer.switchRoleToOwner}
                         </button>
                         <button
                           type="button"
+                          disabled={isBusy}
                           onClick={() => handleRemoveUser(u.id)}
                           title={t.dealer.deleteBtn}
-                          className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                          className="text-zinc-500 hover:text-rose-400 disabled:opacity-50 cursor-pointer"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -774,7 +1290,8 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
               </select>
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#c8a24f]/50 bg-[#c8a24f]/15 px-3.5 py-1.5 text-xs font-semibold text-[#e5c97b] hover:bg-[#c8a24f] hover:text-black transition cursor-pointer"
+                disabled={addingUser}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#c8a24f]/50 bg-[#c8a24f]/15 px-3.5 py-1.5 text-xs font-semibold text-[#e5c97b] hover:bg-[#c8a24f] hover:text-black transition disabled:opacity-50 cursor-pointer"
               >
                 <UserPlus className="h-3.5 w-3.5" />
                 {t.dealer.addEmailBtn}
@@ -796,7 +1313,10 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                 <input
                   type="color"
                   value={accentColor}
-                  onChange={(e) => setAccentColor(e.target.value)}
+                  onChange={(e) => {
+                    brandingDirtyRef.current = true;
+                    setAccentColor(e.target.value);
+                  }}
                   className="h-9 w-full rounded-xl border border-white/15 bg-black p-1 cursor-pointer"
                 />
               </label>
@@ -804,17 +1324,25 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                 <span className="text-zinc-400">{t.dealer.ctaLabel}</span>
                 <input
                   type="text"
+                  required
                   value={ctaLabel}
-                  onChange={(e) => setCtaLabel(e.target.value)}
+                  onChange={(e) => {
+                    brandingDirtyRef.current = true;
+                    setCtaLabel(e.target.value);
+                  }}
                   className="w-full rounded-xl border border-white/15 bg-black px-3 py-2 text-xs text-white"
                 />
               </label>
               <label className="text-xs space-y-1">
                 <span className="text-zinc-400">{t.dealer.ctaUrlLabel}</span>
                 <input
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   value={ctaUrl}
-                  onChange={(e) => setCtaUrl(e.target.value)}
+                  onChange={(e) => {
+                    brandingDirtyRef.current = true;
+                    setCtaUrl(e.target.value);
+                  }}
                   className="w-full rounded-xl border border-white/15 bg-black px-3 py-2 text-xs text-white"
                 />
               </label>
@@ -822,7 +1350,8 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="rounded-full bg-[#c8a24f] px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-black hover:bg-[#d4af37] cursor-pointer"
+                disabled={savingBranding}
+                className="rounded-full bg-[#c8a24f] px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-black hover:bg-[#d4af37] disabled:opacity-50 cursor-pointer"
               >
                 {t.dealer.saveBrandingBtn}
               </button>

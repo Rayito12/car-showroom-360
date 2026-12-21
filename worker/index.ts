@@ -1,13 +1,16 @@
 import { Hono } from 'hono';
 import type { HonoVariables, TenantRow, WorkerEnv } from './types';
-import { applySecurityHeaders } from './middleware/security';
+import { ALLOWED_IMAGE_MIMES } from './lib/crypto';
+import { applySecurityHeaders, isAllowedSameOrigin } from './middleware/security';
 import { authRoutes } from './routes/auth';
 import { uploadRoutes } from './routes/uploads';
 import { dealerRoutes, publicRoutes } from './routes/cars';
 import { stripeRoutes } from './routes/stripe';
 import { runWeeklyMediaCleanup } from './lib/cleanup';
 
-const app = new Hono<{ Bindings: WorkerEnv; Variables: HonoVariables }>();
+export const app = new Hono<{ Bindings: WorkerEnv; Variables: HonoVariables }>();
+
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 // Structured request ID + default security headers on API/JSON responses
 app.use('*', async (c, next) => {
@@ -15,6 +18,59 @@ app.use('*', async (c, next) => {
   await next();
   if (!c.res.headers.has('X-Content-Type-Options')) {
     applySecurityHeaders(c.res.headers, []);
+  }
+});
+
+// Global structured error handler so API routes never leak stack traces or plain-text errors
+app.onError((err, c) => {
+  const path = (() => {
+    try {
+      return new URL(c.req.url).pathname;
+    } catch {
+      return c.req.path;
+    }
+  })();
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      event: 'unhandled_worker_error',
+      requestId: c.get('requestId'),
+      method: c.req.method,
+      path,
+      error: err instanceof Error ? err.message : String(err),
+    }),
+  );
+  const res = c.json(
+    {
+      error: 'internal_server_error',
+      message: 'An unexpected error occurred.',
+    },
+    500,
+  );
+  applySecurityHeaders(res.headers, []);
+  return res;
+});
+
+// Enforce same-origin checks on state-changing cookie/auth/upload endpoints to block CSRF
+app.use('/api/*', async (c, next) => {
+  if (
+    MUTATING_METHODS.has(c.req.method) &&
+    !c.req.path.startsWith('/api/webhooks/') &&
+    !isAllowedSameOrigin(c.req.raw, c.env.APP_BASE_URL)
+  ) {
+    return c.json(
+      { error: 'csrf_origin_mismatch', message: 'Cross-origin state-changing requests are not allowed.' },
+      403,
+    );
+  }
+  await next();
+});
+
+// Public read-only CORS for storefront/embed consumers
+app.use('/api/public/*', async (c, next) => {
+  await next();
+  if (c.req.method === 'GET' || c.req.method === 'HEAD') {
+    c.res.headers.set('Access-Control-Allow-Origin', '*');
   }
 });
 
@@ -46,9 +102,10 @@ app.get('/health', async (c) => {
  */
 app.get('/embed.js', (c) => {
   const origin = new URL(c.req.url).origin;
+  const serializedOrigin = JSON.stringify(origin);
   const script = `(function(){
   var s = document.currentScript;
-  if(!s) return;
+  if(!s || !s.parentNode) return;
   var tenant = s.getAttribute('data-tenant') || 'madrid-ocasion-vo';
   var car = s.getAttribute('data-car') || '';
   var height = s.getAttribute('data-height') || '620px';
@@ -61,7 +118,7 @@ app.get('/embed.js', (c) => {
   wrapper.style.overflow = 'hidden';
   wrapper.style.background = '#000';
   var iframe = document.createElement('iframe');
-  iframe.src = '${origin}/embed/' + encodeURIComponent(tenant) + '/' + encodeURIComponent(car);
+  iframe.src = ${serializedOrigin} + '/embed/' + encodeURIComponent(tenant) + '/' + encodeURIComponent(car);
   iframe.style.width = '100%';
   iframe.style.height = height;
   iframe.style.border = '0';
@@ -93,19 +150,42 @@ app.get('/media/*', async (c) => {
   if (!c.env.MEDIA_BUCKET) {
     return c.json({ error: 'r2_not_bound' }, 503);
   }
-  const key = c.req.path.replace(/^\/media\//, '');
-  if (!key || key.includes('..')) {
+
+  const rawKey = c.req.path.replace(/^\/media\//, '');
+  let key: string;
+  try {
+    key = decodeURIComponent(rawKey);
+  } catch {
     return c.json({ error: 'invalid_key' }, 400);
   }
+
+  if (
+    !key ||
+    key.startsWith('/') ||
+    key.includes('..') ||
+    key.includes('\\') ||
+    key.includes('\0') ||
+    key.split('/').some((seg) => !seg || seg === '.' || seg === '..')
+  ) {
+    return c.json({ error: 'invalid_key' }, 400);
+  }
+
   const obj = await c.env.MEDIA_BUCKET.get(key);
   if (!obj) {
     return c.json({ error: 'not_found' }, 404);
   }
+
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
+  const storedCt = (headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
+  if (!ALLOWED_IMAGE_MIMES.has(storedCt)) {
+    headers.set('Content-Type', 'application/octet-stream');
+  }
   headers.set('ETag', obj.httpEtag);
   headers.set('Cache-Control', 'public, max-age=31536000, immutable');
   headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Content-Security-Policy', "default-src 'none'");
+  headers.set('Access-Control-Allow-Origin', '*');
   return new Response(obj.body, { headers });
 });
 
@@ -116,10 +196,16 @@ app.route('/api/public', publicRoutes);
 app.route('/api/dealer', dealerRoutes);
 app.route('/api/webhooks', stripeRoutes);
 
+// Ensure unknown /api/* paths return structured 404 JSON instead of SPA index.html
+app.all('/api/*', (c) => c.json({ error: 'not_found', message: 'API endpoint not found.' }, 404));
+
 /**
  * Fallback to Static Assets (SPA) with dynamic per-tenant CSP `frame-ancestors`.
  */
 app.all('*', async (c) => {
+  if (!c.env.ASSETS) {
+    return c.json({ error: 'not_found' }, 404);
+  }
   const assetResponse = await c.env.ASSETS.fetch(c.req.raw);
   const contentType = assetResponse.headers.get('Content-Type') ?? '';
 
@@ -132,7 +218,14 @@ app.all('*', async (c) => {
 
   let allowedDomains: string[] = [];
   const embedMatch = c.req.path.match(/^\/embed\/([^/]+)/);
-  const tenantSlug = embedMatch?.[1] || c.req.query('tenant');
+  let tenantSlug = c.req.query('tenant');
+  if (embedMatch?.[1]) {
+    try {
+      tenantSlug = decodeURIComponent(embedMatch[1]);
+    } catch {
+      tenantSlug = undefined;
+    }
+  }
 
   if (tenantSlug) {
     try {
@@ -140,7 +233,10 @@ app.all('*', async (c) => {
         .bind(tenantSlug.toLowerCase())
         .first<Pick<TenantRow, 'allowed_domains'>>();
       if (tenant?.allowed_domains) {
-        allowedDomains = JSON.parse(tenant.allowed_domains) as string[];
+        const parsed = JSON.parse(tenant.allowed_domains);
+        if (Array.isArray(parsed)) {
+          allowedDomains = parsed.filter((d): d is string => typeof d === 'string');
+        }
       }
     } catch {
       allowedDomains = [];
@@ -165,4 +261,4 @@ export default {
         }),
     );
   },
-};
+} satisfies ExportedHandler<WorkerEnv>;

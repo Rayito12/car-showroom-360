@@ -85,10 +85,14 @@ export async function signJwt(
   secret: string,
   ttlSeconds = 60 * 60 * 24 * 7,
 ): Promise<string> {
+  if (!secret) {
+    throw new Error('JWT secret is required');
+  }
+  const safeTtl = Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? Math.floor(ttlSeconds) : 60 * 60 * 24 * 7;
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const fullPayload: AuthSession = {
     ...payload,
-    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+    exp: Math.floor(Date.now() / 1000) + safeTtl,
   };
   const body = base64UrlEncode(JSON.stringify(fullPayload));
   const signature = await hmacSha256Base64Url(secret, `${header}.${body}`);
@@ -96,16 +100,45 @@ export async function signJwt(
 }
 
 export async function verifyJwt(token: string, secret: string): Promise<AuthSession | null> {
+  if (!token || !secret) return null;
   const parts = token.split('.');
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
   const [header, body, sig] = parts;
   const expectedSig = await hmacSha256Base64Url(secret, `${header}.${body}`);
   if (!(await timingSafeEqual(sig, expectedSig))) return null;
   try {
-    const parsed = JSON.parse(decoder.decode(base64UrlDecode(body))) as AuthSession;
-    if (!parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) return null;
-    if (!parsed.sub || !parsed.tenantId || !parsed.email) return null;
-    return parsed;
+    const parsedHeader = JSON.parse(decoder.decode(base64UrlDecode(header))) as {
+      alg?: unknown;
+      typ?: unknown;
+    };
+    if (parsedHeader?.alg !== 'HS256' || parsedHeader?.typ !== 'JWT') {
+      return null;
+    }
+
+    const parsed = JSON.parse(decoder.decode(base64UrlDecode(body))) as Partial<AuthSession>;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.exp !== 'number' ||
+      !Number.isFinite(parsed.exp) ||
+      parsed.exp <= nowSec
+    ) {
+      return null;
+    }
+    if (
+      typeof parsed.sub !== 'string' ||
+      !parsed.sub ||
+      typeof parsed.tenantId !== 'string' ||
+      !parsed.tenantId ||
+      typeof parsed.email !== 'string' ||
+      !parsed.email ||
+      typeof parsed.role !== 'string' ||
+      !parsed.role
+    ) {
+      return null;
+    }
+    return parsed as AuthSession;
   } catch {
     return null;
   }
@@ -167,14 +200,17 @@ export async function verifyStripeSignature(
   const signatures: string[] = [];
 
   for (const part of parts) {
-    const [k, v] = part.split('=');
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const k = part.slice(0, eqIdx).trim();
+    const v = part.slice(eqIdx + 1).trim();
     if (k === 't' && v) timestamp = v;
-    if (k === 'v1' && v) signatures.push(v);
+    if (k === 'v1' && v) signatures.push(v.toLowerCase());
   }
 
-  if (!timestamp || signatures.length === 0) return false;
+  if (!/^\d+$/.test(timestamp) || signatures.length === 0) return false;
   const tsNum = Number(timestamp);
-  if (!Number.isFinite(tsNum)) return false;
+  if (!Number.isSafeInteger(tsNum)) return false;
 
   const nowSec = Math.floor(Date.now() / 1000);
   if (Math.abs(nowSec - tsNum) > toleranceSeconds) return false;

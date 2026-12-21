@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CarFront,
   ChevronLeft,
   ChevronRight,
   Crosshair,
@@ -8,6 +9,7 @@ import {
   EyeOff,
   Maximize,
   Maximize2,
+  Minimize,
   Pause,
   Play,
   RotateCcw,
@@ -41,18 +43,24 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
   isModalOpen,
 }) => {
   const { t, localize } = useI18n();
-  const frameCount = Math.max(1, car.exterior.frameCount);
+  const frameCount = Math.max(
+    1,
+    Math.floor(Number.isFinite(car.exterior.frameCount) ? car.exterior.frameCount : 1),
+  );
 
   const [loadedCount, setLoadedCount] = useState(0);
   const [autoRotate, setAutoRotate] = useState(false);
   const [showHotspots, setShowHotspots] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
   const [pickedSnippet, setPickedSnippet] = useState<string | null>(null);
   const [preferMobile, setPreferMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false,
   );
   const [heroLoaded, setHeroLoaded] = useState(false);
+  const [frameError, setFrameError] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
     const onResize = () => setPreferMobile(window.innerWidth < 768);
@@ -68,31 +76,67 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
-  // Floating frame accumulator & inertia velocity
+  // Floating frame accumulator, inertia velocity & live state refs (avoiding stale closures)
   const floatFrameRef = useRef(frame);
+  const frameRef = useRef(frame);
+  const zoomRef = useRef(zoom);
+  const autoRotateRef = useRef(autoRotate);
+  const isModalOpenRef = useRef(isModalOpen);
+  const onFrameChangeRef = useRef(onFrameChange);
   const velocityRef = useRef(0);
+  const lastMoveTimeRef = useRef(0);
   const draggingRef = useRef(false);
   const dragStartRef = useRef({ x: 0, y: 0 });
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(1);
   const preloadedRef = useRef<Set<string>>(new Set());
+  const rafIdRef = useRef<number | null>(null);
+  const lastTickTimeRef = useRef<number | null>(null);
+
+  frameRef.current = frame;
+  zoomRef.current = zoom;
+  autoRotateRef.current = autoRotate;
+  isModalOpenRef.current = isModalOpen;
+  onFrameChangeRef.current = onFrameChange;
 
   useEffect(() => {
-    floatFrameRef.current = frame;
-  }, [frame]);
+    if (!draggingRef.current && Math.abs(velocityRef.current) <= 0.015 && !autoRotate) {
+      floatFrameRef.current = frame;
+    }
+  }, [frame, autoRotate]);
 
-  // Reset zoom & pan when switching vehicles
+  // Reset stage state when switching vehicles
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    velocityRef.current = 0;
+    setAutoRotate(false);
     setHeroLoaded(false);
-  }, [car.id]);
+    setFrameError(false);
+    setPickedSnippet(null);
+    setIsDragging(false);
+    velocityRef.current = 0;
+    draggingRef.current = false;
+    activePointersRef.current.clear();
+    pinchStartDistRef.current = null;
+    floatFrameRef.current = car.exterior.initialFrame ?? 1;
+  }, [car.id, car.exterior.initialFrame]);
 
-  // Progressive preloading: frame 1 -> every 4th frame -> remaining frames
+  // Sync fullscreen button state when user presses Escape or exits fullscreen natively
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(stageRef.current && document.fullscreenElement === stageRef.current));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Progressive preloading throttled to 2 gentle streams with full cleanup on unmount/change
   useEffect(() => {
     let cancelled = false;
+    const activeTimers = new Set<number>();
+    const activeImages = new Set<HTMLImageElement>();
+
     preloadedRef.current.clear();
     setLoadedCount(0);
 
@@ -107,24 +151,57 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     let count = 0;
     const concurrency = Math.min(2, order.length);
     let cursor = 0;
+
     const worker = () => {
       if (cancelled || cursor >= order.length) return;
       const current = cursor++;
       const url = getFrameUrl(car.exterior, order[current], preferMobile);
+      if (!url) {
+        count += 1;
+        setLoadedCount(count);
+        const tid = window.setTimeout(() => {
+          activeTimers.delete(tid);
+          worker();
+        }, 20);
+        activeTimers.add(tid);
+        return;
+      }
+
       const img = new Image();
-      img.onload = img.onerror = () => {
+      activeImages.add(img);
+
+      const finish = () => {
+        activeImages.delete(img);
+        img.onload = null;
+        img.onerror = null;
         if (cancelled) return;
         preloadedRef.current.add(url);
         count += 1;
         setLoadedCount(count);
-        window.setTimeout(worker, 20);
+        const tid = window.setTimeout(() => {
+          activeTimers.delete(tid);
+          worker();
+        }, 20);
+        activeTimers.add(tid);
       };
+
+      img.onload = finish;
+      img.onerror = finish;
       img.src = url;
     };
+
     for (let w = 0; w < concurrency; w++) worker();
 
     return () => {
       cancelled = true;
+      for (const tid of activeTimers) window.clearTimeout(tid);
+      activeTimers.clear();
+      for (const img of activeImages) {
+        img.onload = null;
+        img.onerror = null;
+        img.removeAttribute('src');
+      }
+      activeImages.clear();
     };
   }, [car.id, car.exterior, frameCount, preferMobile]);
 
@@ -135,6 +212,8 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     },
     [frameCount],
   );
+  const wrapFrameRef = useRef(wrapFrame);
+  wrapFrameRef.current = wrapFrame;
 
   const clampPan = useCallback((nextX: number, nextY: number, scale: number) => {
     const el = stageRef.current;
@@ -157,59 +236,151 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     [clampPan],
   );
 
-  // Inertia + Auto-Rotate animation loop
-  useEffect(() => {
-    let rafId = 0;
-    const tick = () => {
-      if (!draggingRef.current && !isModalOpen && frameCount > 1) {
-        if (autoRotate && zoom <= 1) {
-          floatFrameRef.current += 0.14;
-          const next = wrapFrame(floatFrameRef.current);
-          if (next !== frame) onFrameChange(next);
-        } else if (Math.abs(velocityRef.current) > 0.015) {
-          floatFrameRef.current += velocityRef.current;
-          velocityRef.current *= 0.91;
-          const next = wrapFrame(floatFrameRef.current);
-          if (next !== frame) onFrameChange(next);
-        } else {
-          velocityRef.current = 0;
-        }
+  const stopAnimationLoop = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    lastTickTimeRef.current = null;
+  }, []);
+
+  const startAnimationLoop = useCallback(() => {
+    if (rafIdRef.current !== null) return;
+
+    const tick = (now: number) => {
+      const prevTs = lastTickTimeRef.current ?? now;
+      lastTickTimeRef.current = now;
+      const dt = Math.min(50, Math.max(4, now - prevTs)) / 16.67;
+
+      if (draggingRef.current || isModalOpenRef.current || frameCount <= 1 || document.hidden) {
+        rafIdRef.current = null;
+        lastTickTimeRef.current = null;
+        return;
       }
-      rafId = requestAnimationFrame(tick);
+
+      let keepRunning = false;
+      if (autoRotateRef.current && zoomRef.current <= 1) {
+        floatFrameRef.current += 0.14 * dt;
+        const next = wrapFrameRef.current(floatFrameRef.current);
+        if (next !== frameRef.current) onFrameChangeRef.current(next);
+        keepRunning = true;
+      } else if (Math.abs(velocityRef.current) > 0.015) {
+        floatFrameRef.current += velocityRef.current * dt;
+        velocityRef.current *= Math.pow(0.91, dt);
+        const next = wrapFrameRef.current(floatFrameRef.current);
+        if (next !== frameRef.current) onFrameChangeRef.current(next);
+        keepRunning = Math.abs(velocityRef.current) > 0.015;
+        if (!keepRunning) velocityRef.current = 0;
+      } else {
+        velocityRef.current = 0;
+      }
+
+      if (keepRunning) {
+        rafIdRef.current = requestAnimationFrame(tick);
+      } else {
+        rafIdRef.current = null;
+        lastTickTimeRef.current = null;
+      }
     };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [autoRotate, zoom, isModalOpen, frame, frameCount, onFrameChange, wrapFrame]);
+
+    rafIdRef.current = requestAnimationFrame(tick);
+  }, [frameCount]);
+
+  // Manage Inertia + Auto-Rotate rAF loop without running when idle
+  useEffect(() => {
+    const shouldRun =
+      !isModalOpen &&
+      frameCount > 1 &&
+      ((autoRotate && zoom <= 1) || Math.abs(velocityRef.current) > 0.015);
+
+    if (shouldRun && !document.hidden) {
+      startAnimationLoop();
+    } else {
+      stopAnimationLoop();
+    }
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopAnimationLoop();
+      } else if (
+        !isModalOpenRef.current &&
+        frameCount > 1 &&
+        ((autoRotateRef.current && zoomRef.current <= 1) || Math.abs(velocityRef.current) > 0.015)
+      ) {
+        startAnimationLoop();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      stopAnimationLoop();
+    };
+  }, [autoRotate, zoom, isModalOpen, frameCount, startAnimationLoop, stopAnimationLoop]);
+
+  // Native non-passive wheel listener so zoom prevents page scrolling cleanly
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.25 : -0.25;
+      applyZoom(zoomRef.current + delta);
+    };
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', onWheel);
+  }, [applyZoom]);
+
+  const stepFrameManually = useCallback(
+    (delta: number) => {
+      setAutoRotate(false);
+      velocityRef.current = 0;
+      const next = wrapFrame(frameRef.current + delta);
+      floatFrameRef.current = next;
+      onFrameChange(next);
+    },
+    [onFrameChange, wrapFrame],
+  );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button')) return;
 
     // ?edit=1 coordinate picker click
     if (isEditMode && imgRef.current && zoom === 1) {
       const rect = imgRef.current.getBoundingClientRect();
-      const xPct = Number((((e.clientX - rect.left) / rect.width) * 100).toFixed(2));
-      const yPct = Number((((e.clientY - rect.top) / rect.height) * 100).toFixed(2));
-      if (xPct >= 0 && xPct <= 100 && yPct >= 0 && yPct <= 100) {
-        const snippet = `"${frame}": [${xPct}, ${yPct}]`;
-        setPickedSnippet(snippet);
-        navigator.clipboard?.writeText(snippet).catch(() => {});
+      if (rect.width > 0 && rect.height > 0) {
+        const xPct = Number((((e.clientX - rect.left) / rect.width) * 100).toFixed(2));
+        const yPct = Number((((e.clientY - rect.top) / rect.height) * 100).toFixed(2));
+        if (xPct >= 0 && xPct <= 100 && yPct >= 0 && yPct <= 100) {
+          const snippet = `"${frame}": [${xPct}, ${yPct}]`;
+          setPickedSnippet(snippet);
+          navigator.clipboard?.writeText(snippet).catch(() => {});
+        }
       }
     }
 
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture is unsupported
+    }
 
     if (activePointersRef.current.size === 2) {
       const pts = Array.from(activePointersRef.current.values());
       pinchStartDistRef.current = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       pinchStartZoomRef.current = zoom;
       draggingRef.current = false;
+      setIsDragging(false);
       return;
     }
 
     draggingRef.current = true;
+    setIsDragging(true);
     setAutoRotate(false);
     velocityRef.current = 0;
+    lastMoveTimeRef.current = performance.now();
     dragStartRef.current = { x: e.clientX, y: e.clientY };
   };
 
@@ -218,7 +389,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     // Pinch-to-zoom on touch screens
-    if (activePointersRef.current.size === 2 && pinchStartDistRef.current) {
+    if (activePointersRef.current.size === 2 && pinchStartDistRef.current && pinchStartDistRef.current > 0) {
       const pts = Array.from(activePointersRef.current.values());
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       const ratio = dist / pinchStartDistRef.current;
@@ -230,6 +401,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
+    lastMoveTimeRef.current = performance.now();
 
     if (zoom > 1) {
       // Pan mode while zoomed in
@@ -242,27 +414,66 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
       floatFrameRef.current += deltaFrames;
       velocityRef.current = deltaFrames * 0.85;
       const next = wrapFrame(floatFrameRef.current);
-      if (next !== frame) onFrameChange(next);
+      if (next !== frameRef.current) onFrameChange(next);
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     activePointersRef.current.delete(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+
     if (activePointersRef.current.size < 2) {
       pinchStartDistRef.current = null;
     }
     if (activePointersRef.current.size === 0) {
       draggingRef.current = false;
+      setIsDragging(false);
+      // Clear stale velocity if pointer stayed idle before release
+      if (performance.now() - lastMoveTimeRef.current > 80) {
+        velocityRef.current = 0;
+      } else if (Math.abs(velocityRef.current) > 0.015 && zoom <= 1 && frameCount > 1) {
+        startAnimationLoop();
+      }
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.25 : -0.25;
-    applyZoom(zoom + delta);
+  const handleStageKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== stageRef.current) return;
+    if (e.key === 'ArrowLeft' && frameCount > 1) {
+      e.preventDefault();
+      stepFrameManually(-1);
+    } else if (e.key === 'ArrowRight' && frameCount > 1) {
+      e.preventDefault();
+      stepFrameManually(1);
+    } else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      applyZoom(zoom + 0.5);
+    } else if (e.key === '-' || e.key === '_') {
+      e.preventDefault();
+      applyZoom(zoom - 0.5);
+    } else if (e.key === '0' && zoom > 1) {
+      e.preventDefault();
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    } else if (e.key === ' ' && frameCount > 1) {
+      e.preventDefault();
+      if (zoom > 1) applyZoom(1);
+      setAutoRotate((v) => !v);
+    }
   };
 
   const currentUrl = getFrameUrl(car.exterior, frame, preferMobile);
+
+  useEffect(() => {
+    setFrameError(false);
+  }, [currentUrl]);
+
   const allLoaded = loadedCount >= frameCount;
   const loadPct = Math.min(100, Math.round((loadedCount / Math.max(1, frameCount)) * 100));
 
@@ -281,17 +492,20 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
       {/* Main Interactive 360° Stage */}
       <div
         ref={stageRef}
+        tabIndex={0}
+        role="region"
+        aria-label={t.showroom.viewerLabel}
+        onKeyDown={handleStageKeyDown}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        onWheel={handleWheel}
-        className={`relative aspect-video w-full max-h-[70vh] overflow-hidden rounded-3xl border border-white/10 bg-[#050507] shadow-2xl touch-none select-none ${
+        className={`relative aspect-video w-full max-h-[70vh] overflow-hidden rounded-3xl border border-white/10 bg-[#050507] shadow-2xl touch-none select-none outline-none focus-visible:ring-2 focus-visible:ring-[#c8a24f] ${
           zoom > 1 ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
         }`}
       >
         {/* Progressive Zero-Blank-Screen Hero Preview Placeholder */}
-        {car.exterior.previewFrameUrl && !heroLoaded && (
+        {car.exterior.previewFrameUrl && !heroLoaded && !frameError && (
           <img
             src={car.exterior.previewFrameUrl}
             alt=""
@@ -306,17 +520,25 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
             transformOrigin: 'center center',
-            transition: draggingRef.current ? 'none' : 'transform 120ms ease-out',
+            transition: isDragging ? 'none' : 'transform 120ms ease-out',
           }}
         >
-          <img
-            ref={imgRef}
-            src={currentUrl}
-            alt={`${car.year} ${car.make} ${car.model} — 360° Frame ${frame}`}
-            draggable={false}
-            onLoad={() => setHeroLoaded(true)}
-            className="h-full w-full object-contain pointer-events-none"
-          />
+          {currentUrl && !frameError ? (
+            <img
+              ref={imgRef}
+              src={currentUrl}
+              alt={`${car.year} ${car.make} ${car.model} — ${t.showroom.frameReadout(frame, frameCount)}`}
+              draggable={false}
+              onLoad={() => setHeroLoaded(true)}
+              onError={() => setFrameError(true)}
+              className="h-full w-full object-contain pointer-events-none"
+            />
+          ) : (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-zinc-400">
+              <CarFront className="h-10 w-10 text-[#c8a24f]/60" aria-hidden="true" />
+              <span className="text-xs tracking-wide">{t.showroom.frameUnavailable}</span>
+            </div>
+          )}
 
           {/* Frame-Aware Tracked & Pinned Hotspots */}
           {showHotspots && (
@@ -327,11 +549,14 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
 
                 const isInterior = hotspot.type === 'interior';
                 const isCondition = hotspot.type === 'condition';
+                const title = localize(hotspot.title);
+                const flipLabelLeft = pos.x > 60;
 
                 return (
                   <button
                     key={hotspot.id}
                     type="button"
+                    aria-label={title}
                     onClick={(e) => {
                       e.stopPropagation();
                       setAutoRotate(false);
@@ -343,9 +568,13 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
                       top: `${pos.y}%`,
                       opacity: pos.opacity,
                     }}
-                    className="group pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-2 cursor-pointer focus:outline-none"
+                    className={`group pointer-events-auto absolute ${
+                      flipLabelLeft
+                        ? 'translate-x-[calc(-100%+12px)] flex-row-reverse'
+                        : '-translate-x-3'
+                    } -translate-y-1/2 flex items-center gap-2 cursor-pointer rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c8a24f]`}
                   >
-                    <span className="relative flex h-6 w-6 items-center justify-center">
+                    <span className="relative flex h-6 w-6 shrink-0 items-center justify-center" aria-hidden="true">
                       <span
                         className={`hotspot-pulse absolute inline-flex h-full w-full rounded-full ${
                           isInterior
@@ -370,7 +599,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
                     </span>
 
                     <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/85 px-2.5 py-1 text-xs font-medium text-white shadow-lg backdrop-blur transition group-hover:border-[#c8a24f]/70 group-hover:bg-zinc-900 whitespace-nowrap">
-                      {localize(hotspot.title)}
+                      {title}
                     </span>
                   </button>
                 );
@@ -414,16 +643,16 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
             onClick={onEnterInterior}
             className="inline-flex items-center gap-2 rounded-full border border-[#c8a24f]/60 bg-[#c8a24f] px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-black shadow-lg transition duration-300 gt-ease hover:bg-[#d4af37] cursor-pointer"
           >
-            <Maximize2 className="h-3.5 w-3.5" />
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
             {t.showroom.interior360}
           </button>
         </div>
 
         {/* ?edit=1 Coordinate Picker Banner */}
         {isEditMode && (
-          <div className="absolute bottom-14 left-3.5 right-3.5 sm:right-auto rounded-xl border border-white/25 bg-zinc-950/90 px-3.5 py-2 text-xs text-zinc-200 backdrop-blur shadow-lg">
+          <div className="absolute bottom-4 left-3.5 right-3.5 sm:right-auto rounded-xl border border-white/25 bg-zinc-950/90 px-3.5 py-2 text-xs text-zinc-200 backdrop-blur shadow-lg">
             <div className="flex items-center gap-2 font-semibold">
-              <Crosshair className="h-3.5 w-3.5 text-white" />
+              <Crosshair className="h-3.5 w-3.5 text-white" aria-hidden="true" />
               {t.showroom.editModeTitle}
             </div>
             <p className="mt-0.5 text-zinc-400">{t.showroom.editModeHint}</p>
@@ -435,31 +664,24 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
             )}
           </div>
         )}
-
-        {/* Bottom Drag / Zoom Hint */}
-        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-zinc-950/80 px-4 py-1 text-[11px] tracking-wide text-zinc-300 backdrop-blur whitespace-nowrap">
-          {zoom > 1 ? t.showroom.dragToPan : t.showroom.dragToSpin}
-        </div>
       </div>
 
       {/* Bottom Floating Control Dock */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-full border border-white/[0.08] bg-zinc-950/80 px-4 py-2 backdrop-blur-xl">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl xl:rounded-full border border-white/[0.08] bg-zinc-950/80 px-4 py-2 backdrop-blur-xl">
         <div className="flex flex-wrap items-center gap-1.5">
           {frameCount > 1 && (
             <>
               <button
                 type="button"
-                onClick={() => {
-                  setAutoRotate(false);
-                  onFrameChange(wrapFrame(frame - 1));
-                }}
-                aria-label="Rotate left"
+                onClick={() => stepFrameManually(-1)}
+                aria-label={t.showroom.rotateLeft}
                 className="inline-flex items-center justify-center rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-300 hover:border-[#c8a24f]/60 hover:text-white cursor-pointer"
               >
-                <ChevronLeft className="h-3.5 w-3.5" />
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
               <button
                 type="button"
+                aria-pressed={autoRotate}
                 onClick={() => {
                   if (zoom > 1) applyZoom(1);
                   setAutoRotate((v) => !v);
@@ -470,25 +692,27 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
                     : 'border border-white/10 bg-zinc-900/80 text-zinc-300 hover:border-[#c8a24f]/50 hover:text-white'
                 }`}
               >
-                {autoRotate ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                {autoRotate ? (
+                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
                 {autoRotate ? t.showroom.stopRotate : t.showroom.autoRotate}
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setAutoRotate(false);
-                  onFrameChange(wrapFrame(frame + 1));
-                }}
-                aria-label="Rotate right"
+                onClick={() => stepFrameManually(1)}
+                aria-label={t.showroom.rotateRight}
                 className="inline-flex items-center justify-center rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-300 hover:border-[#c8a24f]/60 hover:text-white cursor-pointer"
               >
-                <ChevronRight className="h-3.5 w-3.5" />
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </>
           )}
 
           <button
             type="button"
+            aria-pressed={showHotspots}
             onClick={() => setShowHotspots((v) => !v)}
             className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium tracking-wider uppercase transition duration-300 gt-ease cursor-pointer ${
               showHotspots
@@ -496,10 +720,19 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
                 : 'border border-white/10 bg-zinc-900/80 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            {showHotspots ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            {showHotspots ? (
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
             {t.showroom.toggleHotspots}
           </button>
         </div>
+
+        {/* Off-Image Drag / Zoom Hint */}
+        <p className="order-last w-full px-1 text-left xl:order-none xl:w-auto xl:ml-auto xl:mr-2 text-[11px] tracking-wide text-zinc-400 truncate">
+          {zoom > 1 ? t.showroom.dragToPan : t.showroom.dragToSpin}
+        </p>
 
         {/* Zoom Inspection & Fullscreen Controls */}
         <div className="flex items-center gap-1.5">
@@ -508,9 +741,10 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
             onClick={() => applyZoom(zoom - 0.5)}
             disabled={zoom <= MIN_ZOOM}
             title={t.showroom.zoomOut}
+            aria-label={t.showroom.zoomOut}
             className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-200 hover:border-[#c8a24f]/50 disabled:opacity-35 cursor-pointer"
           >
-            <ZoomOut className="h-3.5 w-3.5" />
+            <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <span className="min-w-[3rem] text-center font-mono text-xs text-zinc-300">
             {zoom.toFixed(1)}×
@@ -520,9 +754,10 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
             onClick={() => applyZoom(zoom + 0.5)}
             disabled={zoom >= MAX_ZOOM}
             title={t.showroom.zoomIn}
+            aria-label={t.showroom.zoomIn}
             className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-200 hover:border-[#c8a24f]/50 disabled:opacity-35 cursor-pointer"
           >
-            <ZoomIn className="h-3.5 w-3.5" />
+            <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           {zoom > 1 && (
             <button
@@ -531,20 +766,26 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
                 setZoom(1);
                 setPan({ x: 0, y: 0 });
               }}
+              aria-label={t.showroom.resetView}
               className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-zinc-900/80 px-3 py-1.5 text-xs text-zinc-300 hover:text-white cursor-pointer"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{t.showroom.resetView}</span>
             </button>
           )}
           <button
             type="button"
             onClick={toggleFullscreen}
-            title="Fullscreen"
-            aria-label="Toggle fullscreen"
+            title={isFullscreen ? t.showroom.exitFullscreen : t.showroom.fullscreen}
+            aria-label={isFullscreen ? t.showroom.exitFullscreen : t.showroom.fullscreen}
+            aria-pressed={isFullscreen}
             className="inline-flex items-center justify-center rounded-full border border-white/10 bg-zinc-900/80 p-1.5 text-zinc-200 hover:border-[#c8a24f]/60 hover:text-[#c8a24f] cursor-pointer"
           >
-            <Maximize className="h-3.5 w-3.5" />
+            {isFullscreen ? (
+              <Minimize className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Maximize className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
           </button>
         </div>
       </div>
