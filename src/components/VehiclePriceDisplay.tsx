@@ -64,11 +64,11 @@ export const VehiclePriceDisplay: React.FC<VehiclePriceDisplayProps> = ({
         </div>
       )}
 
-      <div className={`flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 ${align === 'right' ? 'justify-end' : 'justify-start'}`}>
+      <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 ${align === 'right' ? 'justify-end' : 'justify-start'}`}>
         <span
           className={`font-mono font-medium tracking-tight text-[#e5c97b] ${
             financedPrice !== null && size !== 'sm'
-              ? 'rounded-lg bg-[#c8a24f]/12 px-2 py-0.5 ring-1 ring-[#c8a24f]/30'
+              ? 'rounded-lg bg-[#c8a24f]/12 px-2.5 py-0.5 ring-1 ring-[#c8a24f]/30'
               : ''
           } ${priceSizeClass}`}
         >
@@ -83,12 +83,6 @@ export const VehiclePriceDisplay: React.FC<VehiclePriceDisplayProps> = ({
           </span>
         )}
       </div>
-
-      {financedPrice !== null && (
-        <span className="text-[10px] uppercase tracking-[0.1em] text-zinc-400">
-          {t.pricing.cashLabel}
-        </span>
-      )}
 
       {showSavings && savingsEur > 0 && (
         <span className="text-[11px] tracking-wide text-[#c8a24f]">

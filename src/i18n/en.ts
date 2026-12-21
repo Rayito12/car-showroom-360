@@ -216,7 +216,7 @@ export const en = {
     emptyInventory: 'No vehicles in cloud inventory yet. Use the form below to add a vehicle.',
     statusUpdated: (statusLabel: string) => `Vehicle marked as ${statusLabel}.`,
     statusUpdateError: 'Unable to update vehicle status.',
-    editPriceBtn: 'Edit Price',
+    editPriceBtn: 'Edit Offer',
     newPriceLabel: 'New Price (€)',
     priceDropTitle: 'Price Reduction Display',
     priceDropOfferTitle: 'Show publicly as Offer & Promotion (Discounted)',

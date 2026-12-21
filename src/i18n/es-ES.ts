@@ -217,7 +217,7 @@ export const esES = {
       'Aún no hay vehículos en el inventario en la nube. Usa el formulario inferior para añadir uno.',
     statusUpdated: (statusLabel: string) => `Vehículo marcado como ${statusLabel}.`,
     statusUpdateError: 'No se pudo actualizar el estado del vehículo.',
-    editPriceBtn: 'Editar precio',
+    editPriceBtn: 'Editar oferta',
     newPriceLabel: 'Nuevo precio (€)',
     priceDropTitle: 'Cómo mostrar la bajada de precio',
     priceDropOfferTitle: 'Mostrar públicamente como Oferta y Promoción (Descuento)',
