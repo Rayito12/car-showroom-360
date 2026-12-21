@@ -22,8 +22,7 @@ import { DetailInspectionModal } from './components/DetailInspectionModal';
 import { WorkerUploadStudio } from './components/WorkerUploadStudio';
 import { VehicleStatusPill } from './components/VehicleStatusBadge';
 import { VehiclePriceDisplay } from './components/VehiclePriceDisplay';
-
-type AppScreen = 'garage' | 'showroom' | 'staff';
+import { buildUpdatedUrl, resolveInitialScreen, type AppScreen } from './utils/urlRouting';
 
 function parseEmbedPath(): { tenantSlug: string; carId: string } | null {
   if (typeof window === 'undefined') return null;
@@ -55,13 +54,9 @@ const ShowroomShell: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [screen, setScreen] = useState<AppScreen>(() => {
-    if (typeof window === 'undefined') return 'garage';
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('staff') === '1') return 'staff';
-    if (params.get('inspect') === '1') return 'showroom';
-    return 'garage';
-  });
+  const [screen, setScreen] = useState<AppScreen>(() =>
+    typeof window === 'undefined' ? 'garage' : resolveInitialScreen(window.location.search),
+  );
 
   const [selectedCarId, setSelectedCarId] = useState<string>('');
   const [showroomMode, setShowroomMode] = useState<'exterior' | 'interior' | 'gallery'>('exterior');
@@ -196,6 +191,30 @@ const ShowroomShell: React.FC = () => {
     };
   }, [loadInitialInventory]);
 
+  const syncBrowserUrl = useCallback(
+    (updates: { carId?: string | null; inspect?: boolean; stripStaff?: boolean }) => {
+      try {
+        const nextUrl = buildUpdatedUrl(window.location.href, updates);
+        if (nextUrl !== window.location.href) {
+          window.history.replaceState({}, '', nextUrl);
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [],
+  );
+
+  // Consume `?staff=1` once on arrival and immediately clear it from the address bar
+  // so refreshes, bookmarks, and copied links never leak the Staff Portal URL.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('staff')) {
+      syncBrowserUrl({ stripStaff: true });
+    }
+  }, [syncBrowserUrl]);
+
   // Reset scroll to top whenever switching views so top controls are always visible
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -208,36 +227,40 @@ const ShowroomShell: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'u') {
         e.preventDefault();
         setActiveHotspot(null);
-        setScreen((prev) => (prev === 'staff' ? 'garage' : 'staff'));
+        setScreen((prev) => {
+          if (prev === 'staff') {
+            syncBrowserUrl({ inspect: false, stripStaff: true });
+            return 'garage';
+          }
+          return 'staff';
+        });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [syncBrowserUrl]);
 
   const activeCar = cars.find((c) => c.id === selectedCarId) ?? cars[0];
 
-  const handleSelectCar = useCallback((carId: string) => {
-    setSelectedCarId(carId);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set('car', carId);
-      window.history.replaceState({}, '', url.toString());
-    } catch {
-      // ignore
-    }
-  }, []);
+  const handleSelectCar = useCallback(
+    (carId: string) => {
+      setSelectedCarId(carId);
+      syncBrowserUrl({ carId, stripStaff: true });
+    },
+    [syncBrowserUrl],
+  );
 
   const handleInspectCar = useCallback(
     (carId: string) => {
       const target = cars.find((c) => c.id === carId);
-      handleSelectCar(carId);
+      setSelectedCarId(carId);
+      syncBrowserUrl({ carId, inspect: true, stripStaff: true });
       setCurrentFrame(target?.exterior.initialFrame ?? 1);
       setShowroomMode('exterior');
       setActiveHotspot(null);
       setScreen('showroom');
     },
-    [cars, handleSelectCar],
+    [cars, syncBrowserUrl],
   );
 
   const handleAddUploadedCar = useCallback(
@@ -256,13 +279,14 @@ const ShowroomShell: React.FC = () => {
       } else {
         setCars((prev) => [newCar, ...prev.filter((c) => c.id !== newCar.id)]);
       }
-      handleSelectCar(newCar.id);
+      setSelectedCarId(newCar.id);
+      syncBrowserUrl({ carId: newCar.id, inspect: false, stripStaff: true });
       setCurrentFrame(newCar.exterior.initialFrame ?? 1);
       setActiveHotspot(null);
       setScreen('garage');
       showToast(t.staff.publishedNotice);
     },
-    [handleSelectCar, refreshInventory, showToast, t.staff.publishedNotice],
+    [refreshInventory, showToast, syncBrowserUrl, t.staff.publishedNotice],
   );
 
   const handleInventoryChanged = useCallback(() => {
@@ -270,8 +294,9 @@ const ShowroomShell: React.FC = () => {
   }, [refreshInventory]);
 
   const handleExitStaff = useCallback(() => {
+    syncBrowserUrl({ inspect: false, stripStaff: true });
     setScreen('garage');
-  }, []);
+  }, [syncBrowserUrl]);
 
   return (
     <div className="studio-backdrop flex min-h-screen flex-col text-zinc-100">
@@ -281,6 +306,7 @@ const ShowroomShell: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              syncBrowserUrl({ inspect: false, stripStaff: true });
               setScreen('garage');
               setActiveHotspot(null);
             }}
@@ -392,7 +418,10 @@ const ShowroomShell: React.FC = () => {
             </p>
             <button
               type="button"
-              onClick={() => setScreen('garage')}
+              onClick={() => {
+                syncBrowserUrl({ inspect: false, stripStaff: true });
+                setScreen('garage');
+              }}
               className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-zinc-950/80 px-5 py-2.5 text-xs font-medium uppercase tracking-[0.14em] text-zinc-200 hover:border-white/50 hover:text-white transition cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -409,6 +438,7 @@ const ShowroomShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    syncBrowserUrl({ inspect: false, stripStaff: true });
                     setScreen('garage');
                     setActiveHotspot(null);
                   }}
