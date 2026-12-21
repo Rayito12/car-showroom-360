@@ -8,14 +8,21 @@ import {
   Download,
   HardDrive,
   Link as LinkIcon,
+  Loader2,
   PlusCircle,
   RotateCcw,
+  Sparkles,
   Terminal,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { isOwnerRole, type CarConfig, type ExteriorHotspot } from '../types/car';
 import { useI18n } from '../i18n/I18nContext';
+import {
+  analyzeUploadedCarPhotos,
+  type AiProposalField,
+  type AiVehicleProposal,
+} from '../utils/aiDraftAnalyzer';
 import { normalizeCloudImageUrl, normalizeCloudImageUrls } from '../utils/cloudImport';
 import { clearGoogleDriveTokenCache, openGoogleDrivePicker } from '../utils/googleDrivePicker';
 import {
@@ -185,6 +192,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const [googleConfig, setGoogleConfig] = useState<{ apiKey: string; clientId: string }>(
     getEnvGoogleConfig,
   );
+  const [aiAnalyzing, setAiAnalyzing] = useState(false);
+  const [aiFilledFields, setAiFilledFields] = useState<AiProposalField[]>([]);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiNothingDetected, setAiNothingDetected] = useState(false);
 
   // Lifecycle, cancellation & memory management refs
   const mountedRef = useRef(true);
@@ -194,6 +205,9 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const categoryControllersRef = useRef<Partial<Record<ChecklistCategoryId, AbortController>>>({});
   const pickerControllerRef = useRef<AbortController | null>(null);
   const publishControllerRef = useRef<AbortController | null>(null);
+  const aiControllerRef = useRef<AbortController | null>(null);
+  const touchedFieldsRef = useRef<Set<AiProposalField>>(new Set());
+  const lastAiSignatureRef = useRef<string>('');
   const r2BatchCacheRef = useRef<Partial<Record<ChecklistCategoryId, Map<string, CachedR2Frame>>>>(
     {},
   );
@@ -206,6 +220,13 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const isOwner = isOwnerRole(authSession?.user.role);
   const hasGoogleCreds = Boolean(googleConfig.apiKey && googleConfig.clientId);
   const isAnyProcessing = Object.values(processingCats).some(Boolean);
+  const hasAnalyzableBlobs = CHECKLIST_ORDER.some(
+    ({ id }) => (assets[id]?.desktopBlobs?.length ?? 0) > 0,
+  );
+
+  const markFieldTouched = useCallback((field: AiProposalField) => {
+    touchedFieldsRef.current.add(field);
+  }, []);
 
   const revokeUnusedAssetUrls = useCallback((asset?: UploadedAsset) => {
     const urls = collectAssetUrls(asset).filter((u) => !publishedBlobUrlsRef.current.has(u));
@@ -222,12 +243,162 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
       }
       pickerControllerRef.current?.abort();
       publishControllerRef.current?.abort();
+      aiControllerRef.current?.abort();
 
       for (const catAsset of Object.values(assetsRef.current)) {
         revokeUnusedAssetUrls(catAsset);
       }
     };
   }, [revokeUnusedAssetUrls]);
+
+  const applyAiProposal = useCallback((proposal: AiVehicleProposal, forceOverride: boolean) => {
+    const filled: AiProposalField[] = [];
+    const shouldApply = (field: AiProposalField) =>
+      forceOverride || !touchedFieldsRef.current.has(field);
+
+    if (proposal.make !== null && shouldApply('make')) {
+      setMake(proposal.make);
+      touchedFieldsRef.current.delete('make');
+      filled.push('make');
+    }
+    if (proposal.model !== null && shouldApply('model')) {
+      setModel(proposal.model);
+      touchedFieldsRef.current.delete('model');
+      filled.push('model');
+    }
+    if (proposal.year !== null && shouldApply('year')) {
+      setYearStr(String(proposal.year));
+      touchedFieldsRef.current.delete('year');
+      filled.push('year');
+    }
+    if (proposal.mileageKm !== null && shouldApply('mileageKm')) {
+      setMileageKmStr(String(proposal.mileageKm));
+      touchedFieldsRef.current.delete('mileageKm');
+      filled.push('mileageKm');
+    }
+    if (proposal.powerHp !== null && shouldApply('powerHp')) {
+      setPowerHpStr(String(proposal.powerHp));
+      touchedFieldsRef.current.delete('powerHp');
+      filled.push('powerHp');
+    }
+    if (proposal.colorEn !== null && shouldApply('colorEn')) {
+      setColorEn(proposal.colorEn);
+      touchedFieldsRef.current.delete('colorEn');
+      filled.push('colorEn');
+    }
+    if (proposal.colorEs !== null && shouldApply('colorEs')) {
+      setColorEs(proposal.colorEs);
+      touchedFieldsRef.current.delete('colorEs');
+      filled.push('colorEs');
+    }
+    if (proposal.colorHex !== null && HEX_COLOR_RE.test(proposal.colorHex) && shouldApply('colorHex')) {
+      setColorHex(proposal.colorHex);
+      touchedFieldsRef.current.delete('colorHex');
+      filled.push('colorHex');
+    }
+    if (proposal.fuelEn !== null && shouldApply('fuelEn')) {
+      setFuelEn(proposal.fuelEn);
+      touchedFieldsRef.current.delete('fuelEn');
+      filled.push('fuelEn');
+    }
+    if (proposal.fuelEs !== null && shouldApply('fuelEs')) {
+      setFuelEs(proposal.fuelEs);
+      touchedFieldsRef.current.delete('fuelEs');
+      filled.push('fuelEs');
+    }
+    if (proposal.transmissionEn !== null && shouldApply('transmissionEn')) {
+      setTransmissionEn(proposal.transmissionEn);
+      touchedFieldsRef.current.delete('transmissionEn');
+      filled.push('transmissionEn');
+    }
+    if (proposal.transmissionEs !== null && shouldApply('transmissionEs')) {
+      setTransmissionEs(proposal.transmissionEs);
+      touchedFieldsRef.current.delete('transmissionEs');
+      filled.push('transmissionEs');
+    }
+    if (proposal.summaryEn !== null && shouldApply('summaryEn')) {
+      setSummaryEn(proposal.summaryEn);
+      touchedFieldsRef.current.delete('summaryEn');
+      filled.push('summaryEn');
+    }
+    if (proposal.summaryEs !== null && shouldApply('summaryEs')) {
+      setSummaryEs(proposal.summaryEs);
+      touchedFieldsRef.current.delete('summaryEs');
+      filled.push('summaryEs');
+    }
+    return filled;
+  }, []);
+
+  const runAiAutoFill = useCallback(
+    async (forceOverride = false) => {
+      if (!authSession) return;
+      const byCategory: Partial<Record<ChecklistCategoryId, Blob[]>> = {};
+      for (const { id } of CHECKLIST_ORDER) {
+        const blobs = assetsRef.current[id]?.desktopBlobs;
+        if (blobs && blobs.length > 0) {
+          byCategory[id] = blobs;
+        }
+      }
+      if (Object.keys(byCategory).length === 0) return;
+
+      aiControllerRef.current?.abort();
+      const controller = new AbortController();
+      aiControllerRef.current = controller;
+
+      setAiAnalyzing(true);
+      setAiError(null);
+      setAiNothingDetected(false);
+
+      try {
+        const result = await analyzeUploadedCarPhotos(byCategory, controller.signal);
+        if (controller.signal.aborted || !mountedRef.current) return;
+        const filled = applyAiProposal(result.proposal, forceOverride);
+        setAiFilledFields(filled);
+        setAiNothingDetected(filled.length === 0);
+      } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted || !mountedRef.current) return;
+        setAiError(
+          err instanceof Error
+            ? err.message
+            : locale === 'es-ES'
+              ? 'No se pudieron analizar las fotos con IA.'
+              : 'Could not analyze photos with AI.',
+        );
+      } finally {
+        if (aiControllerRef.current === controller) {
+          aiControllerRef.current = null;
+        }
+        if (mountedRef.current) {
+          setAiAnalyzing(false);
+        }
+      }
+    },
+    [applyAiProposal, authSession, locale],
+  );
+
+  // Automatically analyze newly uploaded photos once processing settles (debounced).
+  useEffect(() => {
+    if (!authSession || isAnyProcessing) return;
+    const sigParts: string[] = [];
+    for (const { id } of CHECKLIST_ORDER) {
+      const a = assets[id];
+      if (a?.desktopBlobs && a.desktopBlobs.length > 0) {
+        sigParts.push(`${id}:${a.desktopBlobs.length}:${a.label}`);
+      }
+    }
+    const sig = sigParts.join('|');
+    if (!sig || sig === lastAiSignatureRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      if (!mountedRef.current) return;
+      lastAiSignatureRef.current = sig;
+      void runAiAutoFill(false);
+    }, 650);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [assets, authSession, isAnyProcessing, runAiAutoFill]);
 
   const handleAuthChange = useCallback((nextSession: DealerSessionResponse | null) => {
     setAuthSession(nextSession);
@@ -1374,15 +1545,62 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
 
       {/* Vehicle Specifications Form (including Car Color) */}
       <div className="rounded-3xl border border-white/10 bg-zinc-950/75 p-5 space-y-4">
-        <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-300">
-          {t.staff.vehicleInfoTitle}
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-300">
+            {t.staff.vehicleInfoTitle}
+          </h2>
+          <button
+            type="button"
+            onClick={() => void runAiAutoFill(true)}
+            disabled={!authSession || !hasAnalyzableBlobs || aiAnalyzing || isAnyProcessing}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#c8a24f]/40 bg-[#c8a24f]/10 px-3 py-1.5 text-[11px] font-semibold text-[#f0d890] hover:bg-[#c8a24f]/20 disabled:opacity-40 cursor-pointer transition"
+          >
+            {aiAnalyzing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            {aiAnalyzing ? t.staff.aiAnalyzing : t.staff.aiAnalyzeBtn}
+          </button>
+        </div>
+
+        {!authSession && hasAnalyzableBlobs && (
+          <p className="rounded-xl border border-white/10 bg-zinc-900/70 px-3 py-2 text-[11px] text-zinc-400">
+            {t.staff.aiSignInHint}
+          </p>
+        )}
+        {aiAnalyzing && (
+          <div className="flex items-center gap-2 rounded-xl border border-[#c8a24f]/40 bg-[#c8a24f]/10 px-3 py-2 text-[11px] text-[#f0d890]">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            <span>{t.staff.aiAnalyzing}</span>
+          </div>
+        )}
+        {!aiAnalyzing && aiFilledFields.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-950/30 px-3 py-2 text-[11px] text-emerald-200">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+            <span>{t.staff.aiFilledSummary(aiFilledFields.length)}</span>
+          </div>
+        )}
+        {!aiAnalyzing && aiNothingDetected && (
+          <p className="rounded-xl border border-amber-500/30 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200">
+            {t.staff.aiNothingDetected}
+          </p>
+        )}
+        {!aiAnalyzing && aiError && (
+          <p className="rounded-xl border border-rose-500/35 bg-rose-950/30 px-3 py-2 text-[11px] text-rose-200">
+            {aiError}
+          </p>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <label className="space-y-1">
             <span className="text-zinc-400">{t.staff.make}</span>
             <input
               value={make}
-              onChange={(e) => setMake(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('make');
+                setMake(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1390,7 +1608,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.model}</span>
             <input
               value={model}
-              onChange={(e) => setModel(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('model');
+                setModel(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1401,7 +1622,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               min={1900}
               max={2100}
               value={yearStr}
-              onChange={(e) => setYearStr(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('year');
+                setYearStr(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1421,7 +1645,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               type="number"
               min={0}
               value={mileageKmStr}
-              onChange={(e) => setMileageKmStr(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('mileageKm');
+                setMileageKmStr(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1431,7 +1658,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               type="number"
               min={0}
               value={powerHpStr}
-              onChange={(e) => setPowerHpStr(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('powerHp');
+                setPowerHpStr(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1439,7 +1669,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.colorEn}</span>
             <input
               value={colorEn}
-              onChange={(e) => setColorEn(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('colorEn');
+                setColorEn(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1448,13 +1681,19 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <div className="flex items-center gap-2">
               <input
                 value={colorEs}
-                onChange={(e) => setColorEs(e.target.value)}
+                onChange={(e) => {
+                  markFieldTouched('colorEs');
+                  setColorEs(e.target.value);
+                }}
                 className="flex-1 min-w-0 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
               />
               <input
                 type="color"
                 value={colorHex}
-                onChange={(e) => setColorHex(e.target.value)}
+                onChange={(e) => {
+                  markFieldTouched('colorHex');
+                  setColorHex(e.target.value);
+                }}
                 title={t.staff.colorHex}
                 className="h-9 w-10 shrink-0 cursor-pointer rounded-lg border border-white/15 bg-zinc-900 p-0.5"
               />
@@ -1464,7 +1703,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.fuelEn}</span>
             <input
               value={fuelEn}
-              onChange={(e) => setFuelEn(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('fuelEn');
+                setFuelEn(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1472,7 +1714,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.fuelEs}</span>
             <input
               value={fuelEs}
-              onChange={(e) => setFuelEs(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('fuelEs');
+                setFuelEs(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1480,7 +1725,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.transmissionEn}</span>
             <input
               value={transmissionEn}
-              onChange={(e) => setTransmissionEn(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('transmissionEn');
+                setTransmissionEn(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1488,7 +1736,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.transmissionEs}</span>
             <input
               value={transmissionEs}
-              onChange={(e) => setTransmissionEs(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('transmissionEs');
+                setTransmissionEs(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1504,7 +1755,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.summaryEn}</span>
             <input
               value={summaryEn}
-              onChange={(e) => setSummaryEn(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('summaryEn');
+                setSummaryEn(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
             />
           </label>
@@ -1512,7 +1766,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.summaryEs}</span>
             <input
               value={summaryEs}
-              onChange={(e) => setSummaryEs(e.target.value)}
+              onChange={(e) => {
+                markFieldTouched('summaryEs');
+                setSummaryEs(e.target.value);
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
             />
           </label>

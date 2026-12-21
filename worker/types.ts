@@ -11,6 +11,7 @@ export interface WorkerEnv extends Omit<Env, 'MEDIA_BUCKET'> {
   APP_BASE_URL?: string;
   GOOGLE_API_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
+  GEMINI_API_KEY?: string;
 }
 
 export type SubscriptionStatus = 'active' | 'trialing' | 'past_due' | 'canceled' | 'paused';

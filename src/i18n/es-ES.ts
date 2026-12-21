@@ -159,6 +159,12 @@ export const esES = {
       count > 1
         ? `Detectado automáticamente: Visor Interior HD (${count} ángulos)`
         : 'Detectado automáticamente: Vista Interior HD (sin distorsión)',
+    aiAnalyzeBtn: 'Reanalizar con IA',
+    aiAnalyzing: 'Analizando fotos subidas con IA...',
+    aiFilledSummary: (count: number) =>
+      `La IA completó automáticamente ${count} campo${count === 1 ? '' : 's'} detectado${count === 1 ? '' : 's'}. Revisa y edita lo que necesites antes de publicar.`,
+    aiNothingDetected: 'La IA no pudo detectar campos nuevos con seguridad en estas fotos.',
+    aiSignInHint: 'Inicia sesión en el Portal de Concesionario arriba para activar el autocompletado automático con IA.',
     categories: {
       exterior: {
         title: 'Fotos Exterior 360°',
