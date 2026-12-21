@@ -14,10 +14,11 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { isOwnerRole, type CarConfig, type TenantBranding } from '../types/car';
+import { isOwnerRole, type CarConfig, type EnvironmentalBadge, type TenantBranding } from '../types/car';
 import { formatCurrencyEur, useI18n } from '../i18n/I18nContext';
 import { VehicleStatusPill } from './VehicleStatusBadge';
 import { VehiclePriceDisplay } from './VehiclePriceDisplay';
+import { DgtSticker } from './DgtSticker';
 
 export interface DealerSessionResponse {
   user: { id: string; email: string; role: string };
@@ -99,6 +100,8 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
   // Price editor state
   const [editingPriceCarId, setEditingPriceCarId] = useState<string | null>(null);
   const [draftPriceEur, setDraftPriceEur] = useState<string>('');
+  const [draftFinancedPriceEur, setDraftFinancedPriceEur] = useState<string>('');
+  const [draftEnvBadge, setDraftEnvBadge] = useState<EnvironmentalBadge>('NONE');
   const [draftShowOffer, setDraftShowOffer] = useState<boolean>(false);
   const [savingPrice, setSavingPrice] = useState(false);
 
@@ -463,6 +466,12 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
     }
     setEditingPriceCarId(car.id);
     setDraftPriceEur(String(car.priceEur));
+    setDraftFinancedPriceEur(
+      typeof car.financedPriceEur === 'number' && car.financedPriceEur > 0
+        ? String(car.financedPriceEur)
+        : '',
+    );
+    setDraftEnvBadge(car.environmentalBadge ?? 'NONE');
     setDraftShowOffer(Boolean(car.showPriceDrop));
   };
 
@@ -470,6 +479,12 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
     if (savingPriceRef.current || deletingCarIdsRef.current.has(car.id)) return;
     const parsedPrice = parseValidPrice(draftPriceEur);
     if (parsedPrice === null) {
+      setErrorNotice(t.dealer.priceUpdateError);
+      return;
+    }
+    const rawFinanced = draftFinancedPriceEur.trim();
+    const parsedFinancedPrice = rawFinanced ? parseValidPrice(rawFinanced) : null;
+    if (rawFinanced && parsedFinancedPrice === null) {
       setErrorNotice(t.dealer.priceUpdateError);
       return;
     }
@@ -495,6 +510,8 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
         signal: controller.signal,
         body: JSON.stringify({
           priceEur: parsedPrice,
+          financedPriceEur: parsedFinancedPrice,
+          environmentalBadge: draftEnvBadge,
           showPriceDrop,
         }),
       });
@@ -1078,13 +1095,13 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                         </div>
                       </div>
 
-                      {/* Inline Price Editor with Offer/Promotion vs Silent Update */}
+                      {/* Inline Price Editor with Cash/Financed, DGT Sticker & Offer/Silent Update */}
                       {isEditingPrice && (
                         <div className="rounded-2xl border border-[#c8a24f]/30 bg-zinc-950/90 p-4 space-y-3">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                             <label className="space-y-1">
                               <span className="text-[11px] uppercase tracking-wider text-zinc-400">
-                                {t.dealer.newPriceLabel}
+                                {t.pricing.cashLabel} (€)
                               </span>
                               <input
                                 type="number"
@@ -1097,10 +1114,49 @@ export const DealerSaaSPanel: React.FC<DealerSaaSPanelProps> = ({
                               />
                             </label>
 
-                            <div className="rounded-xl border border-white/10 bg-black/70 px-3 py-2 flex items-center justify-between gap-2">
-                              <span className="text-[10px] uppercase tracking-wider text-zinc-500">
-                                {t.dealer.previewLabel}
+                            <label className="space-y-1">
+                              <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                                {t.pricing.financedLabel} (€)
                               </span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={MAX_PRICE_EUR}
+                                step={50}
+                                value={draftFinancedPriceEur}
+                                placeholder={t.staff.fieldPlaceholder}
+                                onChange={(e) => setDraftFinancedPriceEur(e.target.value)}
+                                className="w-full rounded-xl border border-white/15 bg-black px-3 py-2 font-mono text-sm text-white placeholder:font-sans placeholder:text-zinc-500 focus:border-[#c8a24f] focus:outline-none"
+                              />
+                            </label>
+
+                            <label className="space-y-1">
+                              <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                                {t.dgt.fieldLabel}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <select
+                                  value={draftEnvBadge}
+                                  onChange={(e) => setDraftEnvBadge(e.target.value as EnvironmentalBadge)}
+                                  className="w-full min-w-0 rounded-xl border border-white/15 bg-black px-3 py-2 text-xs text-white focus:border-[#c8a24f] focus:outline-none"
+                                >
+                                  <option value="NONE">{t.dgt.none}</option>
+                                  <option value="0">{t.dgt.label0}</option>
+                                  <option value="ECO">{t.dgt.labelEco}</option>
+                                  <option value="C">{t.dgt.labelC}</option>
+                                  <option value="B">{t.dgt.labelB}</option>
+                                </select>
+                                <DgtSticker badge={draftEnvBadge} size="sm" />
+                              </div>
+                            </label>
+                          </div>
+
+                          <div className="rounded-xl border border-white/10 bg-black/70 px-3 py-2 flex items-center justify-between gap-2">
+                            <span className="text-[10px] uppercase tracking-wider text-zinc-500">
+                              {t.dealer.previewLabel}
+                            </span>
+                            <div className="flex items-center gap-2.5">
+                              <DgtSticker badge={draftEnvBadge} size="sm" />
                               <VehiclePriceDisplay car={previewCar} size="sm" align="right" />
                             </div>
                           </div>

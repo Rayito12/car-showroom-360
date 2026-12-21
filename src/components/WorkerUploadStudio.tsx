@@ -15,7 +15,13 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { isOwnerRole, type CarConfig, type ExteriorHotspot } from '../types/car';
+import {
+  isOwnerRole,
+  type CarConfig,
+  type EnvironmentalBadge,
+  type ExteriorHotspot,
+} from '../types/car';
+import { DgtSticker } from './DgtSticker';
 import { useI18n } from '../i18n/I18nContext';
 import {
   analyzeUploadedCarPhotos,
@@ -162,6 +168,8 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const [model, setModel] = useState('');
   const [yearStr, setYearStr] = useState('');
   const [priceEurStr, setPriceEurStr] = useState('');
+  const [financedPriceEurStr, setFinancedPriceEurStr] = useState('');
+  const [environmentalBadge, setEnvironmentalBadge] = useState<EnvironmentalBadge>('NONE');
   const [mileageKmStr, setMileageKmStr] = useState('');
   const [powerHpStr, setPowerHpStr] = useState('');
   const [colorEn, setColorEn] = useState('');
@@ -1006,6 +1014,10 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
       model: specs.model,
       year: specs.year,
       priceEur: specs.priceEur,
+      ...(financedPriceEurStr.trim() && Number.isFinite(Number(financedPriceEurStr)) && Number(financedPriceEurStr) > 0
+        ? { financedPriceEur: Math.round(Number(financedPriceEurStr)) }
+        : {}),
+      ...(environmentalBadge !== 'NONE' ? { environmentalBadge } : {}),
       mileageKm: specs.mileageKm,
       powerHp: specs.powerHp,
       color: {
@@ -1692,7 +1704,7 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             />
           </label>
           <label className="space-y-1">
-            <span className="text-zinc-400">{t.staff.priceEur}</span>
+            <span className="text-zinc-400">{t.pricing.cashLabel} (€)</span>
             <input
               type="number"
               min={0}
@@ -1701,6 +1713,34 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               onChange={(e) => setPriceEurStr(e.target.value)}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white placeholder:font-sans placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
+          </label>
+          <label className="space-y-1">
+            <span className="text-zinc-400">{t.pricing.financedLabel} (€)</span>
+            <input
+              type="number"
+              min={0}
+              value={financedPriceEurStr}
+              placeholder={t.staff.fieldPlaceholder}
+              onChange={(e) => setFinancedPriceEurStr(e.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white placeholder:font-sans placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-zinc-400">{t.dgt.fieldLabel}</span>
+            <div className="flex items-center gap-2">
+              <select
+                value={environmentalBadge}
+                onChange={(e) => setEnvironmentalBadge(e.target.value as EnvironmentalBadge)}
+                className="w-full min-w-0 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              >
+                <option value="NONE">{t.dgt.none}</option>
+                <option value="0">{t.dgt.label0}</option>
+                <option value="ECO">{t.dgt.labelEco}</option>
+                <option value="C">{t.dgt.labelC}</option>
+                <option value="B">{t.dgt.labelB}</option>
+              </select>
+              <DgtSticker badge={environmentalBadge} size="sm" />
+            </div>
           </label>
           <label className="space-y-1">
             <span className="text-zinc-400">{t.staff.mileageKm}</span>

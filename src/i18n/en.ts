@@ -40,6 +40,16 @@ export const en = {
     promotionLabel: 'Special Offer',
     previousPrice: 'Was',
     saveLabel: 'Save',
+    cashLabel: 'Cash price',
+    financedLabel: 'Financed',
+  },
+  dgt: {
+    fieldLabel: 'DGT Sticker (Spain)',
+    none: 'No sticker',
+    label0: 'DGT 0 Emissions',
+    labelEco: 'DGT ECO',
+    labelC: 'DGT C',
+    labelB: 'DGT B',
   },
   showroom: {
     loadingShowroom: 'Loading showroom...',

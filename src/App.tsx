@@ -22,6 +22,7 @@ import { DetailInspectionModal } from './components/DetailInspectionModal';
 import { WorkerUploadStudio } from './components/WorkerUploadStudio';
 import { VehicleStatusPill } from './components/VehicleStatusBadge';
 import { VehiclePriceDisplay } from './components/VehiclePriceDisplay';
+import { DgtSticker } from './components/DgtSticker';
 import { buildUpdatedUrl, resolveInitialScreen, type AppScreen } from './utils/urlRouting';
 
 function parseEmbedPath(): { tenantSlug: string; carId: string } | null {
@@ -452,6 +453,7 @@ const ShowroomShell: React.FC = () => {
                     <h1 className="text-lg sm:text-2xl font-light tracking-[0.02em] text-white leading-tight">
                       {activeCar.year} {activeCar.make} {activeCar.model}
                     </h1>
+                    <DgtSticker badge={activeCar.environmentalBadge} size="sm" />
                     <VehicleStatusPill status={activeCar.status} />
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400 mt-1">

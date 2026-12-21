@@ -565,6 +565,27 @@ dealerRoutes.post('/cars', async (c) => {
     delete cleanPayload.previousPriceEur;
   }
 
+  if (
+    typeof payload.financedPriceEur === 'number' &&
+    Number.isFinite(payload.financedPriceEur) &&
+    payload.financedPriceEur > 0
+  ) {
+    cleanPayload.financedPriceEur = Math.round(payload.financedPriceEur);
+  } else {
+    delete cleanPayload.financedPriceEur;
+  }
+
+  const allowedEnvBadges = new Set(['0', 'ECO', 'C', 'B', 'NONE']);
+  if (
+    typeof payload.environmentalBadge === 'string' &&
+    allowedEnvBadges.has(payload.environmentalBadge) &&
+    payload.environmentalBadge !== 'NONE'
+  ) {
+    cleanPayload.environmentalBadge = payload.environmentalBadge;
+  } else {
+    delete cleanPayload.environmentalBadge;
+  }
+
   const dataJson = JSON.stringify(cleanPayload);
 
   try {
@@ -789,10 +810,12 @@ dealerRoutes.patch('/cars/:id', async (c) => {
       }
     }
   } else {
-    // Customer role may ONLY toggle Available/Reserved/Sold and update price / offer badge
+    // Customer role may ONLY toggle Available/Reserved/Sold and update price / offer badge / financed price / DGT sticker
     scopedPatch = {
       ...(rawPatch.status !== undefined ? { status: nextStatus } : {}),
       ...(rawPatch.priceEur !== undefined ? { priceEur: rawPatch.priceEur } : {}),
+      ...(rawPatch.financedPriceEur !== undefined ? { financedPriceEur: rawPatch.financedPriceEur } : {}),
+      ...(rawPatch.environmentalBadge !== undefined ? { environmentalBadge: rawPatch.environmentalBadge } : {}),
       ...(rawPatch.showPriceDrop !== undefined ? { showPriceDrop: rawPatch.showPriceDrop } : {}),
     };
   }
@@ -813,6 +836,31 @@ dealerRoutes.patch('/cars/:id', async (c) => {
   delete mergedData.tenant_id;
   delete mergedData.tenantId;
   delete mergedData.deleted_at;
+
+  if (scopedPatch.financedPriceEur !== undefined) {
+    if (
+      typeof scopedPatch.financedPriceEur === 'number' &&
+      Number.isFinite(scopedPatch.financedPriceEur) &&
+      scopedPatch.financedPriceEur > 0
+    ) {
+      mergedData.financedPriceEur = Math.round(scopedPatch.financedPriceEur);
+    } else {
+      delete mergedData.financedPriceEur;
+    }
+  }
+
+  if (scopedPatch.environmentalBadge !== undefined) {
+    const allowedEnvBadges = new Set(['0', 'ECO', 'C', 'B', 'NONE']);
+    if (
+      typeof scopedPatch.environmentalBadge === 'string' &&
+      allowedEnvBadges.has(scopedPatch.environmentalBadge) &&
+      scopedPatch.environmentalBadge !== 'NONE'
+    ) {
+      mergedData.environmentalBadge = scopedPatch.environmentalBadge;
+    } else {
+      delete mergedData.environmentalBadge;
+    }
+  }
 
   if (isOwner) {
     sanitizeCarMediaFields(mergedData);

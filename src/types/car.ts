@@ -142,6 +142,8 @@ export function computeDiscountPercent(
   return pct > 0 ? pct : null;
 }
 
+export type EnvironmentalBadge = '0' | 'ECO' | 'C' | 'B' | 'NONE';
+
 export interface CarConfig {
   id: string;
   dbId?: string;
@@ -151,8 +153,10 @@ export interface CarConfig {
   year: number;
   trim?: string;
   priceEur: number;
+  financedPriceEur?: number;
   previousPriceEur?: number;
   showPriceDrop?: boolean;
+  environmentalBadge?: EnvironmentalBadge;
   mileageKm: number;
   powerHp: number;
   drivetrain?: LocalizedText;

@@ -40,6 +40,16 @@ export const esES = {
     promotionLabel: 'Oferta Especial',
     previousPrice: 'Antes',
     saveLabel: 'Ahorro',
+    cashLabel: 'Precio al contado',
+    financedLabel: 'Financiado',
+  },
+  dgt: {
+    fieldLabel: 'Distintivo DGT',
+    none: 'Sin distintivo',
+    label0: 'Etiqueta DGT 0 Emisiones',
+    labelEco: 'Etiqueta DGT ECO',
+    labelC: 'Etiqueta DGT C',
+    labelB: 'Etiqueta DGT B',
   },
   showroom: {
     loadingShowroom: 'Cargando exposición...',

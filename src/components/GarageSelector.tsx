@@ -14,6 +14,7 @@ import { formatNumber, useI18n } from '../i18n/I18nContext';
 import { CarHeroVisual } from './CarHeroVisual';
 import { VehicleStatusPill } from './VehicleStatusBadge';
 import { VehiclePriceDisplay } from './VehiclePriceDisplay';
+import { DgtSticker } from './DgtSticker';
 
 interface GarageSelectorProps {
   cars: CarConfig[];
@@ -341,9 +342,12 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                     </span>
                     <VehicleStatusPill status={activeCar.status} />
                   </div>
-                  <h2 className="text-2xl sm:text-3xl font-light tracking-[0.02em] text-white">
-                    {activeCar.model}
-                  </h2>
+                  <div className="flex items-center gap-3">
+                    <h2 className="text-2xl sm:text-3xl font-light tracking-[0.02em] text-white">
+                      {activeCar.model}
+                    </h2>
+                    <DgtSticker badge={activeCar.environmentalBadge} size="md" />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -424,13 +428,16 @@ export const GarageSelector: React.FC<GarageSelectorProps> = ({
                       <CarHeroVisual car={car} lightsOn={isSelected} />
 
                       <div className="flex items-baseline justify-between gap-2 pt-1">
-                        <div className="min-w-0">
-                          <p className="text-[11px] uppercase tracking-[0.18em] text-zinc-500">
-                            {car.make}
-                          </p>
-                          <h3 className="text-base font-light tracking-wide text-white truncate">
-                            {car.model}
-                          </h3>
+                        <div className="min-w-0 flex items-center gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[11px] uppercase tracking-[0.18em] text-zinc-500">
+                              {car.make}
+                            </p>
+                            <h3 className="text-base font-light tracking-wide text-white truncate">
+                              {car.model}
+                            </h3>
+                          </div>
+                          <DgtSticker badge={car.environmentalBadge} size="sm" />
                         </div>
                         <div className="shrink-0">
                           <VehiclePriceDisplay car={car} size="sm" align="right" />
