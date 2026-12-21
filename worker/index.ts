@@ -7,6 +7,7 @@ import { uploadRoutes } from './routes/uploads';
 import { dealerRoutes, publicRoutes } from './routes/cars';
 import { stripeRoutes } from './routes/stripe';
 import { aiRoutes } from './routes/ai';
+import { translateRoutes } from './routes/translate';
 import { runWeeklyMediaCleanup } from './lib/cleanup';
 
 export const app = new Hono<{ Bindings: WorkerEnv; Variables: HonoVariables }>();
@@ -195,6 +196,7 @@ app.route('/api/auth', authRoutes);
 app.route('/api/uploads', uploadRoutes);
 app.route('/api/public', publicRoutes);
 app.route('/api/dealer/analyze-photos', aiRoutes);
+app.route('/api/dealer/translate-specs', translateRoutes);
 app.route('/api/dealer', dealerRoutes);
 app.route('/api/webhooks', stripeRoutes);
 

@@ -22,6 +22,13 @@ import {
   type AiProposalField,
   type AiVehicleProposal,
 } from '../utils/aiDraftAnalyzer';
+import {
+  findFieldsToTranslate,
+  mergeLocalizedSpecs,
+  translateVehicleSpecs,
+  type BilingualSpecsState,
+  type TranslatableFieldKey,
+} from '../utils/specTranslator';
 import { normalizeCloudImageUrl, normalizeCloudImageUrls } from '../utils/cloudImport';
 import { clearGoogleDriveTokenCache, openGoogleDrivePicker } from '../utils/googleDrivePicker';
 import {
@@ -202,6 +209,7 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const publishControllerRef = useRef<AbortController | null>(null);
   const aiControllerRef = useRef<AbortController | null>(null);
   const touchedFieldsRef = useRef<Set<AiProposalField>>(new Set());
+  const dirtyTranslationFieldsRef = useRef<Set<TranslatableFieldKey>>(new Set());
   const lastAiSignatureRef = useRef<string>('');
   const r2BatchCacheRef = useRef<Partial<Record<ChecklistCategoryId, Map<string, CachedR2Frame>>>>(
     {},
@@ -876,8 +884,19 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const buildCarConfig = (
     overrideAssets?: Partial<Record<ChecklistCategoryId, UploadedAsset>>,
     validatedSpecs?: ReturnType<typeof parseValidatedSpecs>,
+    bilingualOverride?: BilingualSpecsState,
   ): CarConfig => {
     const sourceAssets = overrideAssets ?? assets;
+    const bilingual: BilingualSpecsState = bilingualOverride ?? {
+      colorEn,
+      colorEs,
+      fuelEn,
+      fuelEs,
+      transmissionEn,
+      transmissionEs,
+      summaryEn,
+      summaryEs,
+    };
     const specs = validatedSpecs ?? {
       make: make.trim() || 'Custom',
       model: model.trim() || 'Vehicle',
@@ -989,12 +1008,18 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
       priceEur: specs.priceEur,
       mileageKm: specs.mileageKm,
       powerHp: specs.powerHp,
-      color: { en: colorEn.trim() || 'Metallic', 'es-ES': colorEs.trim() || 'Metalizado' },
+      color: {
+        en: bilingual.colorEn.trim() || 'Metallic',
+        'es-ES': bilingual.colorEs.trim() || 'Metalizado',
+      },
       colorHex: specs.colorHex,
-      fuel: { en: fuelEn.trim(), 'es-ES': fuelEs.trim() },
-      transmission: { en: transmissionEn.trim(), 'es-ES': transmissionEs.trim() },
+      fuel: { en: bilingual.fuelEn.trim(), 'es-ES': bilingual.fuelEs.trim() },
+      transmission: {
+        en: bilingual.transmissionEn.trim(),
+        'es-ES': bilingual.transmissionEs.trim(),
+      },
       location: location.trim() || 'España',
-      summary: { en: summaryEn.trim(), 'es-ES': summaryEs.trim() },
+      summary: { en: bilingual.summaryEn.trim(), 'es-ES': bilingual.summaryEs.trim() },
       heroFrame,
       headlights: [
         { x: 64, y: 58 },
@@ -1149,6 +1174,41 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
     return current;
   };
 
+  const resolveBilingualSpecs = async (signal?: AbortSignal): Promise<BilingualSpecsState> => {
+    const current: BilingualSpecsState = {
+      colorEn,
+      colorEs,
+      fuelEn,
+      fuelEs,
+      transmissionEn,
+      transmissionEs,
+      summaryEn,
+      summaryEs,
+    };
+    const fieldsToTranslate = findFieldsToTranslate(
+      current,
+      locale,
+      dirtyTranslationFieldsRef.current,
+    );
+    let translations: Partial<Record<TranslatableFieldKey, string>> = {};
+    if (authSession && Object.keys(fieldsToTranslate).length > 0) {
+      translations = await translateVehicleSpecs(locale, fieldsToTranslate, signal);
+    }
+    const merged = mergeLocalizedSpecs(current, locale, translations);
+    if (mountedRef.current) {
+      setColorEn(merged.colorEn);
+      setColorEs(merged.colorEs);
+      setFuelEn(merged.fuelEn);
+      setFuelEs(merged.fuelEs);
+      setTransmissionEn(merged.transmissionEn);
+      setTransmissionEs(merged.transmissionEs);
+      setSummaryEn(merged.summaryEn);
+      setSummaryEs(merged.summaryEs);
+      dirtyTranslationFieldsRef.current.clear();
+    }
+    return merged;
+  };
+
   const handlePublishLive = async () => {
     if (publishingRef.current) return;
     if (
@@ -1172,10 +1232,13 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
     publishControllerRef.current = controller;
 
     try {
-      const syncedAssets = await syncPendingBlobsToR2(controller.signal);
+      const [syncedAssets, bilingualSpecs] = await Promise.all([
+        syncPendingBlobsToR2(controller.signal),
+        resolveBilingualSpecs(controller.signal),
+      ]);
       if (controller.signal.aborted || !mountedRef.current) return;
 
-      const newCar = buildCarConfig(syncedAssets, validatedSpecs);
+      const newCar = buildCarConfig(syncedAssets, validatedSpecs, bilingualSpecs);
 
       if (cloudTenant) {
         if (carHasBlobUrls(newCar)) {
@@ -1239,7 +1302,8 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
     setExporting(true);
     let zipUrl: string | null = null;
     try {
-      const car = buildCarConfig(undefined, validatedSpecs);
+      const bilingualSpecs = await resolveBilingualSpecs();
+      const car = buildCarConfig(undefined, validatedSpecs, bilingualSpecs);
       const zip = new JSZip();
       const root = zip.folder(car.id)!;
 
@@ -1667,26 +1731,21 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             />
           </label>
           <label className="space-y-1">
-            <span className="text-zinc-400">{t.staff.colorEn}</span>
-            <input
-              value={colorEn}
-              placeholder={t.staff.fieldPlaceholder}
-              onChange={(e) => {
-                markFieldTouched('colorEn');
-                setColorEn(e.target.value);
-              }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-zinc-400">{t.staff.colorEs}</span>
+            <span className="text-zinc-400">{t.staff.colorLabel}</span>
             <div className="flex items-center gap-2">
               <input
-                value={colorEs}
+                value={locale === 'es-ES' ? colorEs : colorEn}
                 placeholder={t.staff.fieldPlaceholder}
                 onChange={(e) => {
-                  markFieldTouched('colorEs');
-                  setColorEs(e.target.value);
+                  const next = e.target.value;
+                  dirtyTranslationFieldsRef.current.add('color');
+                  if (locale === 'es-ES') {
+                    markFieldTouched('colorEs');
+                    setColorEs(next);
+                  } else {
+                    markFieldTouched('colorEn');
+                    setColorEn(next);
+                  }
                 }}
                 className="flex-1 min-w-0 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
               />
@@ -1703,49 +1762,39 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             </div>
           </label>
           <label className="space-y-1">
-            <span className="text-zinc-400">{t.staff.fuelEn}</span>
+            <span className="text-zinc-400">{t.staff.fuelLabel}</span>
             <input
-              value={fuelEn}
+              value={locale === 'es-ES' ? fuelEs : fuelEn}
               placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
-                markFieldTouched('fuelEn');
-                setFuelEn(e.target.value);
+                const next = e.target.value;
+                dirtyTranslationFieldsRef.current.add('fuel');
+                if (locale === 'es-ES') {
+                  markFieldTouched('fuelEs');
+                  setFuelEs(next);
+                } else {
+                  markFieldTouched('fuelEn');
+                  setFuelEn(next);
+                }
               }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
-            <span className="text-zinc-400">{t.staff.fuelEs}</span>
+            <span className="text-zinc-400">{t.staff.transmissionLabel}</span>
             <input
-              value={fuelEs}
+              value={locale === 'es-ES' ? transmissionEs : transmissionEn}
               placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
-                markFieldTouched('fuelEs');
-                setFuelEs(e.target.value);
-              }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-zinc-400">{t.staff.transmissionEn}</span>
-            <input
-              value={transmissionEn}
-              placeholder={t.staff.fieldPlaceholder}
-              onChange={(e) => {
-                markFieldTouched('transmissionEn');
-                setTransmissionEn(e.target.value);
-              }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-zinc-400">{t.staff.transmissionEs}</span>
-            <input
-              value={transmissionEs}
-              placeholder={t.staff.fieldPlaceholder}
-              onChange={(e) => {
-                markFieldTouched('transmissionEs');
-                setTransmissionEs(e.target.value);
+                const next = e.target.value;
+                dirtyTranslationFieldsRef.current.add('transmission');
+                if (locale === 'es-ES') {
+                  markFieldTouched('transmissionEs');
+                  setTransmissionEs(next);
+                } else {
+                  markFieldTouched('transmissionEn');
+                  setTransmissionEn(next);
+                }
               }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
@@ -1759,31 +1808,27 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
-          <label className="space-y-1 sm:col-span-2">
-            <span className="text-zinc-400">{t.staff.summaryEn}</span>
+          <label className="space-y-1 sm:col-span-2 lg:col-span-4">
+            <span className="text-zinc-400">{t.staff.summaryLabel}</span>
             <input
-              value={summaryEn}
+              value={locale === 'es-ES' ? summaryEs : summaryEn}
               placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
-                markFieldTouched('summaryEn');
-                setSummaryEn(e.target.value);
-              }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
-            />
-          </label>
-          <label className="space-y-1 sm:col-span-2">
-            <span className="text-zinc-400">{t.staff.summaryEs}</span>
-            <input
-              value={summaryEs}
-              placeholder={t.staff.fieldPlaceholder}
-              onChange={(e) => {
-                markFieldTouched('summaryEs');
-                setSummaryEs(e.target.value);
+                const next = e.target.value;
+                dirtyTranslationFieldsRef.current.add('summary');
+                if (locale === 'es-ES') {
+                  markFieldTouched('summaryEs');
+                  setSummaryEs(next);
+                } else {
+                  markFieldTouched('summaryEn');
+                  setSummaryEn(next);
+                }
               }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
         </div>
+        <p className="text-[11px] text-zinc-500">{t.staff.autoTranslateHint}</p>
       </div>
 
       {/* Checklist Category Cards */}
