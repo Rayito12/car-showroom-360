@@ -984,6 +984,61 @@ describe('Worker HTTP routes: Auth, RBAC, Uploads, Media, CSRF & Stripe', () => 
     }
   });
 
+  it('uses Brevo API when BREVO_API_KEY and BREVO_SENDER_EMAIL are configured', async () => {
+    let capturedUrl = '';
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody = '';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      capturedUrl = String(url);
+      capturedHeaders = Object.fromEntries(new Headers(init?.headers).entries());
+      capturedBody = String(init?.body ?? '');
+      return new Response(JSON.stringify({ messageId: '<msg-1@brevo>' }), { status: 201 });
+    });
+
+    try {
+      const db = createMockDb({
+        first: (sql) => {
+          if (sql.includes('INSERT INTO rate_limits')) {
+            return { count: 1, reset_at: Math.floor(Date.now() / 1000) + 900 };
+          }
+          if (sql.includes('FROM users WHERE email = ?')) {
+            return { id: 'u-2', tenant_id: 't1', email: 'lucapc94@hotmail.com', role: 'customer' };
+          }
+          return null;
+        },
+      });
+
+      const res = await app.request(
+        'https://showroom.example/api/auth/magic-link',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'lucapc94@hotmail.com' }),
+        },
+        createEnv({
+          DB: db,
+          BREVO_API_KEY: 'xkeysib-test-key',
+          BREVO_SENDER_EMAIL: 'lucapc94@gmail.com',
+          BREVO_SENDER_NAME: 'Madrid Ocasión VO',
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(capturedUrl).toBe('https://api.brevo.com/v3/smtp/email');
+      expect(capturedHeaders['api-key']).toBe('xkeysib-test-key');
+      const parsed = JSON.parse(capturedBody) as {
+        sender: { name: string; email: string };
+        to: Array<{ email: string }>;
+        htmlContent: string;
+      };
+      expect(parsed.sender).toEqual({ name: 'Madrid Ocasión VO', email: 'lucapc94@gmail.com' });
+      expect(parsed.to).toEqual([{ email: 'lucapc94@hotmail.com' }]);
+      expect(parsed.htmlContent).toContain('https://showroom.example/api/auth/verify?token=');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('rejects blob: branding logo URLs and validates framePattern/mobileFramePattern without mangling {index}', async () => {
     const ownerJwt = await signJwt(
       { sub: 'u-owner', email: 'lucapc94@gmail.com', tenantId: 't1', role: 'owner' },

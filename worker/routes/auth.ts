@@ -117,12 +117,18 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
     });
   }
 
+  const brevoApiKey = c.env.BREVO_API_KEY?.trim();
+  const brevoSenderEmail = c.env.BREVO_SENDER_EMAIL?.trim();
+  const brevoSenderName = c.env.BREVO_SENDER_NAME?.trim() || 'Showroom 360°';
+  const useBrevo = Boolean(brevoApiKey && brevoSenderEmail);
   const resendApiKey = c.env.RESEND_API_KEY || c.env.RESEND_API_KE;
-  if (!resendApiKey || !c.env.JWT_SECRET) {
+  if ((!useBrevo && !resendApiKey) || !c.env.JWT_SECRET) {
     console.log(
       JSON.stringify({
         level: 'warn',
         event: 'magic_link_auth_not_configured',
+        hasBrevoKey: Boolean(brevoApiKey),
+        hasBrevoSender: Boolean(brevoSenderEmail),
         hasResendKey: Boolean(resendApiKey),
         hasJwtSecret: Boolean(c.env.JWT_SECRET),
       }),
@@ -130,7 +136,7 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
     return c.json(
       {
         error: 'email_not_configured',
-        message: 'RESEND_API_KEY is not configured yet. Follow OPERATIONS.md to enable magic links.',
+        message: 'Email provider is not configured yet (set BREVO_API_KEY + BREVO_SENDER_EMAIL or RESEND_API_KEY).',
       },
       503,
     );
@@ -191,22 +197,8 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
     .run();
 
   const verifyUrl = `${baseUrl}/api/auth/verify?token=${encodeURIComponent(rawToken)}`;
-  const fromAddress = c.env.RESEND_FROM_EMAIL || 'Showroom 360° <onboarding@resend.dev>';
-
-  let resendResp: Response;
-  try {
-    resendResp = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      signal: AbortSignal.timeout(10_000),
-      body: JSON.stringify({
-        from: fromAddress,
-        to: [email],
-        subject: 'Your Dealer Studio Sign-In Link (Valid 15 min)',
-        html: `
+  const subject = 'Your Dealer Studio Sign-In Link (Valid 15 min)';
+  const htmlContent = `
         <div style="font-family:sans-serif;background:#000;color:#fff;padding:32px;border-radius:12px;max-width:480px;margin:0 auto;">
           <h2 style="color:#c8a24f;margin-top:0;">Dealer Studio Sign-In</h2>
           <p style="color:#d4d4d8;line-height:1.6;">Click the button below to access your 360° Car Showroom studio. This link expires in ${MAGIC_LINK_TTL_MINUTES} minutes and can only be used once.</p>
@@ -215,15 +207,50 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
           </p>
           <p style="color:#71717a;font-size:12px;">If you did not request this email, you can safely ignore it.</p>
         </div>
-      `,
-      }),
-    });
+      `;
+
+  const provider = useBrevo ? 'brevo' : 'resend';
+  let emailResp: Response;
+  try {
+    if (useBrevo) {
+      emailResp = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': brevoApiKey!,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({
+          sender: { name: brevoSenderName, email: brevoSenderEmail! },
+          to: [{ email }],
+          subject,
+          htmlContent,
+        }),
+      });
+    } else {
+      const fromAddress = c.env.RESEND_FROM_EMAIL || 'Showroom 360° <onboarding@resend.dev>';
+      emailResp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [email],
+          subject,
+          html: htmlContent,
+        }),
+      });
+    }
   } catch (err) {
     await c.env.DB.prepare('DELETE FROM magic_links WHERE id = ?').bind(linkId).run().catch(() => {});
     console.error(
       JSON.stringify({
         level: 'error',
-        event: 'resend_fetch_failed',
+        event: `${provider}_fetch_failed`,
         requestId: c.get('requestId'),
         error: err instanceof Error ? err.message : String(err),
       }),
@@ -231,15 +258,15 @@ authRoutes.post('/magic-link', rateLimitMiddleware('auth-magic-link', 5, 900), a
     return c.json({ error: 'email_send_failed', message: 'Could not send magic link email.' }, 502);
   }
 
-  if (!resendResp.ok) {
+  if (!emailResp.ok) {
     await c.env.DB.prepare('DELETE FROM magic_links WHERE id = ?').bind(linkId).run().catch(() => {});
-    const errText = await resendResp.text().catch(() => 'unknown');
+    const errText = await emailResp.text().catch(() => 'unknown');
     console.error(
       JSON.stringify({
         level: 'error',
-        event: 'resend_send_failed',
+        event: `${provider}_send_failed`,
         requestId: c.get('requestId'),
-        status: resendResp.status,
+        status: emailResp.status,
         detail: errText.slice(0, 200),
       }),
     );

@@ -6,6 +6,9 @@ export interface WorkerEnv extends Omit<Env, 'MEDIA_BUCKET'> {
   /** Bridges existing Cloudflare secret name typo (missing trailing Y) */
   RESEND_API_KE?: string;
   RESEND_FROM_EMAIL?: string;
+  BREVO_API_KEY?: string;
+  BREVO_SENDER_EMAIL?: string;
+  BREVO_SENDER_NAME?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   APP_BASE_URL?: string;
