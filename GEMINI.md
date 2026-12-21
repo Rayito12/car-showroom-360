@@ -10,6 +10,8 @@
 - **Customer vs Owner Roles:** `customer` profiles may only add/delete vehicles, toggle `Available`/`Reserved`/`Sold`, and update prices (public Offer vs silent update); `owner` alone manages users, branding, and ZIP/CLI tools.
 - **No Embed Snippets Menu:** Keep White-Label Embed Snippets removed from `DealerSaaSPanel`.
 - **Google Drive Picker Config:** Serve `GOOGLE_API_KEY` and `GOOGLE_CLIENT_ID` via authenticated `/api/dealer/config` (never show `.env` setup hints to customers).
+- **Garage Specs Pane:** Keep the duplicate **Inspect in 360°** CTA removed from `#garage-specs-pane` (it already lives on the main Garage view) and retain the KPI trio with explicit `km` unit and non-overflowing `KILOMETRAJE` fit.
+- **Interior Hotspots Toggle & Off-Image Exterior Hint:** Keep the `Hotspots` show/hide toggle in `InteriorPanoramaViewer` across both HD Cabin Explorer and WebGL/2D panorama modes (auto-closing open marker cards when hidden), and keep the exterior drag/zoom hint inside the bottom floating control dock rather than overlaying the turning car.
 
 ## Visual & Motion Guidelines (Madrid Ocasión VO Studio Aesthetic)
 - **Brand Palette (`madridocasion.es`):** Pure black (`#000000`) canvas and dark neutral surfaces (`#050506`, `bg-zinc-950`) with metallic gold (`#c8a24f` / `#d4af37`) primary CTAs, borders, and active indicators, and crisp white (`#ffffff`) typography so each car's paint color pops.
@@ -18,10 +20,12 @@
 
 ## Architecture & Technical Guardrails
 - **Zero-Code Inventory:** Vehicles live in `public/cars/<car-id>/car.json` + `public/cars/index.json` with inline `{ "en": "...", "es-ES": "..." }` localized fields (plain-string fallback supported).
-- **360° Exterior Viewer:** Throttle frame preloading to 2 gentle streams; support drag/swipe inertia, auto-rotate, pinch/wheel zoom (`1×–3.5×`) + pan, frame-interpolated hotspots, and `?edit=1` coordinate picker.
+- **360° Exterior Viewer:** Throttle frame preloading to 2 gentle streams; support drag/swipe inertia, auto-rotate, pinch/wheel zoom (`1×–3.5×`) + pan, frame-interpolated hotspots (dot center anchored directly at `(x%, y%)` with leftward label flip when `x > 60`), and `?edit=1` coordinate picker.
 - **360° Interior Panorama:** Keep `Back to Exterior` and `Gyroscope` buttons at `z-[120]` above Photo Sphere Viewer's loader overlay, and preserve the automatic 2D equirectangular fallback for non-WebGL browsers.
+- **Auto Interior Mode Detection & Upload Normalization:** Keep `src/utils/interiorModeDetector.ts` routing only genuine 2:1 equirectangular/GPano panoramas (`>= 1200 px`, sharp edges) to WebGL 360° + Gyroscope (`fisheye: false`, optional `bounds` clamping); route standard, multi-angle, or blurred-wing photos to the zero-distortion HD Cabin Explorer (cropping blurred wings at runtime), and allow multi-file interior uploads preserving natural aspect ratios (`WorkerUploadStudio` + `imageProcessor.ts`).
 - **Scroll Reset:** Reset `window.scrollTo(0, 0)` on view changes (`garage` / `showroom` / `staff`).
 - **Python Video Extractor:** `scripts/process_car_video.py` uses OpenCV Laplacian-variance sharpest-frame burst selection with `ffmpeg` fallback, Pillow optimization, and `--scaffold`.
+- **Additive D1 Migrations:** Apply D1 schema and inventory/seed updates strictly via new additive migration files in `migrations/`; never modify already-applied migrations.
 
 ## Deployment (Cloudflare Workers)
 - Live URL: `https://car-showroom-360.fl400.workers.dev`
