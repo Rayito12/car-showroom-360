@@ -12,7 +12,6 @@ import {
   PlusCircle,
   RotateCcw,
   Sparkles,
-  Terminal,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -1869,13 +1868,6 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-                  </div>
-                )}
-
-                {id === 'exterior' && isOwner && (
-                  <div className="flex items-start gap-2 rounded-xl border border-white/10 bg-zinc-900/60 px-3 py-2 text-[11px] text-zinc-400">
-                    <Terminal className="h-3.5 w-3.5 shrink-0 text-amber-400 mt-0.5" />
-                    <code className="break-all text-zinc-300">{t.staff.videoCliTip}</code>
                   </div>
                 )}
               </div>
