@@ -118,6 +118,7 @@ export const en = {
     missingWarning: (n: number) => `${n} required category photo(s) still missing`,
     allReady: 'All required checklist items complete!',
     vehicleInfoTitle: 'Vehicle Specifications',
+    fieldPlaceholder: 'Insert data…',
     make: 'Make',
     model: 'Model',
     year: 'Year',
@@ -156,12 +157,12 @@ export const en = {
       count > 1
         ? `Auto-detected: HD Cabin Explorer (${count} angles)`
         : 'Auto-detected: HD Cabin View (zero distortion)',
-    aiAnalyzeBtn: 'Re-analyze with AI',
-    aiAnalyzing: 'Analyzing uploaded photos with AI...',
+    aiAnalyzeBtn: 'Auto-scan',
+    aiAnalyzing: 'Auto-scanning photos...',
     aiFilledSummary: (count: number) =>
-      `AI auto-filled ${count} detected field${count === 1 ? '' : 's'}. Review and edit anything before publishing.`,
-    aiNothingDetected: 'AI could not confidently detect new fields from these photos.',
-    aiSignInHint: 'Sign in to the Showroom Portal above to enable automatic AI photo detection.',
+      `Auto-scan filled ${count} detected field${count === 1 ? '' : 's'}. Review and edit anything before publishing.`,
+    aiNothingDetected: 'Auto-scan could not confidently detect new fields from these photos.',
+    aiSignInHint: 'Sign in to the Showroom Portal above to enable Auto-scan on uploaded photos.',
     categories: {
       exterior: {
         title: 'Exterior 360° Spin Photos',

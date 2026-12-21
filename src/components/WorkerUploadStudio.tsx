@@ -151,26 +151,22 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
   const { t, locale } = useI18n();
 
   // Vehicle metadata fields (including Car Color in EN & ES + swatch)
-  const [make, setMake] = useState('Porsche');
-  const [model, setModel] = useState('911 Carrera S');
-  const [yearStr, setYearStr] = useState('2025');
-  const [priceEurStr, setPriceEurStr] = useState('128500');
-  const [mileageKmStr, setMileageKmStr] = useState('8400');
-  const [powerHpStr, setPowerHpStr] = useState('450');
-  const [colorEn, setColorEn] = useState('GT Silver Metallic');
-  const [colorEs, setColorEs] = useState('Plata GT Metalizado');
+  const [make, setMake] = useState('');
+  const [model, setModel] = useState('');
+  const [yearStr, setYearStr] = useState('');
+  const [priceEurStr, setPriceEurStr] = useState('');
+  const [mileageKmStr, setMileageKmStr] = useState('');
+  const [powerHpStr, setPowerHpStr] = useState('');
+  const [colorEn, setColorEn] = useState('');
+  const [colorEs, setColorEs] = useState('');
   const [colorHex, setColorHex] = useState('#9CA3AF');
-  const [fuelEn, setFuelEn] = useState('Petrol Flat-6');
-  const [fuelEs, setFuelEs] = useState('Gasolina Bóxer 6 cil.');
-  const [transmissionEn, setTransmissionEn] = useState('8-Speed PDK Automatic');
-  const [transmissionEs, setTransmissionEs] = useState('Automático PDK 8 vel.');
-  const [location, setLocation] = useState('Madrid, España');
-  const [summaryEn, setSummaryEn] = useState(
-    'Inspected showroom unit with verified dealer history and ceramic paint protection.',
-  );
-  const [summaryEs, setSummaryEs] = useState(
-    'Unidad inspeccionada en exposición con historial oficial verificado y tratamiento cerámico.',
-  );
+  const [fuelEn, setFuelEn] = useState('');
+  const [fuelEs, setFuelEs] = useState('');
+  const [transmissionEn, setTransmissionEn] = useState('');
+  const [transmissionEs, setTransmissionEs] = useState('');
+  const [location, setLocation] = useState('');
+  const [summaryEn, setSummaryEn] = useState('');
+  const [summaryEs, setSummaryEs] = useState('');
 
   const [assets, setAssets] = useState<Partial<Record<ChecklistCategoryId, UploadedAsset>>>({});
   const [cloudInputs, setCloudInputs] = useState<Partial<Record<ChecklistCategoryId, string>>>({});
@@ -1596,22 +1592,24 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.make}</span>
             <input
               value={make}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('make');
                 setMake(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
             <span className="text-zinc-400">{t.staff.model}</span>
             <input
               value={model}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('model');
                 setModel(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
@@ -1621,11 +1619,12 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               min={1900}
               max={2100}
               value={yearStr}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('year');
                 setYearStr(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white placeholder:font-sans placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
@@ -1634,8 +1633,9 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               type="number"
               min={0}
               value={priceEurStr}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => setPriceEurStr(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white placeholder:font-sans placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
@@ -1644,11 +1644,12 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               type="number"
               min={0}
               value={mileageKmStr}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('mileageKm');
                 setMileageKmStr(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white placeholder:font-sans placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
@@ -1657,22 +1658,24 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
               type="number"
               min={0}
               value={powerHpStr}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('powerHp');
                 setPowerHpStr(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-white placeholder:font-sans placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
             <span className="text-zinc-400">{t.staff.colorEn}</span>
             <input
               value={colorEn}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('colorEn');
                 setColorEn(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
@@ -1680,11 +1683,12 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <div className="flex items-center gap-2">
               <input
                 value={colorEs}
+                placeholder={t.staff.fieldPlaceholder}
                 onChange={(e) => {
                   markFieldTouched('colorEs');
                   setColorEs(e.target.value);
                 }}
-                className="flex-1 min-w-0 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+                className="flex-1 min-w-0 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
               />
               <input
                 type="color"
@@ -1702,74 +1706,81 @@ export const WorkerUploadStudio: React.FC<WorkerUploadStudioProps> = ({
             <span className="text-zinc-400">{t.staff.fuelEn}</span>
             <input
               value={fuelEn}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('fuelEn');
                 setFuelEn(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
             <span className="text-zinc-400">{t.staff.fuelEs}</span>
             <input
               value={fuelEs}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('fuelEs');
                 setFuelEs(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
             <span className="text-zinc-400">{t.staff.transmissionEn}</span>
             <input
               value={transmissionEn}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('transmissionEn');
                 setTransmissionEn(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
             <span className="text-zinc-400">{t.staff.transmissionEs}</span>
             <input
               value={transmissionEs}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('transmissionEs');
                 setTransmissionEs(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1">
             <span className="text-zinc-400">{t.staff.location}</span>
             <input
               value={location}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => setLocation(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1 sm:col-span-2">
             <span className="text-zinc-400">{t.staff.summaryEn}</span>
             <input
               value={summaryEn}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('summaryEn');
                 setSummaryEn(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
           <label className="space-y-1 sm:col-span-2">
             <span className="text-zinc-400">{t.staff.summaryEs}</span>
             <input
               value={summaryEs}
+              placeholder={t.staff.fieldPlaceholder}
               onChange={(e) => {
                 markFieldTouched('summaryEs');
                 setSummaryEs(e.target.value);
               }}
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </label>
         </div>

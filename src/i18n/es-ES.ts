@@ -118,6 +118,7 @@ export const esES = {
     missingWarning: (n: number) => `Faltan ${n} categoría(s) obligatoria(s) por subir`,
     allReady: '¡Todas las categorías obligatorias están completas!',
     vehicleInfoTitle: 'Ficha técnica del vehículo',
+    fieldPlaceholder: 'Introduce datos…',
     make: 'Marca',
     model: 'Modelo',
     year: 'Año',
@@ -156,12 +157,12 @@ export const esES = {
       count > 1
         ? `Detectado automáticamente: Visor Interior HD (${count} ángulos)`
         : 'Detectado automáticamente: Vista Interior HD (sin distorsión)',
-    aiAnalyzeBtn: 'Reanalizar con IA',
-    aiAnalyzing: 'Analizando fotos subidas con IA...',
+    aiAnalyzeBtn: 'Auto-scan',
+    aiAnalyzing: 'Escaneando fotos...',
     aiFilledSummary: (count: number) =>
-      `La IA completó automáticamente ${count} campo${count === 1 ? '' : 's'} detectado${count === 1 ? '' : 's'}. Revisa y edita lo que necesites antes de publicar.`,
-    aiNothingDetected: 'La IA no pudo detectar campos nuevos con seguridad en estas fotos.',
-    aiSignInHint: 'Inicia sesión en el Portal de Concesionario arriba para activar el autocompletado automático con IA.',
+      `Auto-scan completó ${count} campo${count === 1 ? '' : 's'} detectado${count === 1 ? '' : 's'}. Revisa y edita lo que necesites antes de publicar.`,
+    aiNothingDetected: 'Auto-scan no pudo detectar campos nuevos con seguridad en estas fotos.',
+    aiSignInHint: 'Inicia sesión en el Portal de Concesionario arriba para activar Auto-scan en las fotos subidas.',
     categories: {
       exterior: {
         title: 'Fotos Exterior 360°',
