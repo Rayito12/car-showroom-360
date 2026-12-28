@@ -31,9 +31,9 @@
     "en": "Immaculate 2021 Audi Q3 35 TDI (150 HP, 7-speed S tronic automatic) finished in Chronos Grey Metallic over full black leather interior. Equipped with Audi Virtual Cockpit, MMI Navigation Plus with LTE, heated front seats, dual-zone climate control with rear vents, front & rear optical parking aid, LED lighting, and Spanish DGT Label C.",
     "es-ES": "Impecable Audi Q3 35 TDI de 2021 (150 CV, cambio automático S tronic de 7 velocidades) en Gris Cronos Metalizado con interior completo en cuero negro. Equipado con Audi Virtual Cockpit, MMI Navegación Plus con LTE, asientos delanteros calefactables, climatizador bizona con salidas traseras, sensores de aparcamiento delanteros y traseros ópticos, faros LED y etiqueta medioambiental C de la DGT."
   },
-  "heroFrame": "/cars/audi-q3-35-tdi/exterior/frame_001.jpg",
+  "heroFrame": "/cars/audi-q3-35-tdi/exterior/hero.jpg",
   "exterior": {
-    "frameCount": 36,
+    "frameCount": 96,
     "framePattern": "/cars/audi-q3-35-tdi/exterior/frame_{index}.jpg",
     "previewFrameUrl": "/cars/audi-q3-35-tdi/exterior/preview.jpg",
     "initialFrame": 1,
@@ -58,27 +58,27 @@
           56,
           26
         ],
-        "7": [
+        "17": [
           55,
           28
         ],
-        "13": [
+        "34": [
           42,
           26
         ],
-        "19": [
+        "50": [
           50,
           28
         ],
-        "25": [
+        "66": [
           56,
           26
         ],
-        "31": [
+        "82": [
           24,
           24
         ],
-        "36": [
+        "96": [
           56,
           26
         ]
@@ -142,8 +142,8 @@
         40
       ],
       "visibleFrames": [
-        29,
-        34
+        77,
+        91
       ]
     },
     {
@@ -204,8 +204,8 @@
         38
       ],
       "visibleFrames": [
-        5,
-        10
+        12,
+        25
       ]
     },
     {
@@ -256,8 +256,8 @@
         36
       ],
       "visibleFrames": [
-        22,
-        27
+        58,
+        72
       ]
     },
     {
@@ -308,15 +308,15 @@
         72
       ],
       "visibleFrames": [
-        16,
-        22
+        42,
+        58
       ]
     }
   ],
   "interior": {
     "panoramaUrl": "/cars/audi-q3-35-tdi/interior/cabin_360.jpg",
     "defaultYaw": 2.15,
-    "defaultPitch": -0.18,
+    "defaultPitch": -0.1,
     "hotspots": [
       {
         "id": "int-cockpit",
@@ -374,28 +374,28 @@
   },
   "gallery": [
     {
-      "url": "/cars/audi-q3-35-tdi/exterior/frame_001.jpg",
+      "url": "/cars/audi-q3-35-tdi/exterior/hero.jpg",
       "caption": {
-        "en": "Front-Left 3/4 — Chronos Grey Metallic",
-        "es-ES": "Frontal izquierdo 3/4 — Gris Cronos Metalizado"
+        "en": "Front View — Chronos Grey Metallic",
+        "es-ES": "Vista frontal — Gris Cronos Metalizado"
       }
     },
     {
-      "url": "/cars/audi-q3-35-tdi/exterior/frame_010.jpg",
+      "url": "/cars/audi-q3-35-tdi/exterior/frame_025.jpg",
       "caption": {
         "en": "Driver Side Profile — Windows & Mirrors",
         "es-ES": "Perfil lateral conductor — Ventanillas y espejos"
       }
     },
     {
-      "url": "/cars/audi-q3-35-tdi/exterior/frame_019.jpg",
+      "url": "/cars/audi-q3-35-tdi/exterior/frame_049.jpg",
       "caption": {
         "en": "Direct Rear — LED Taillights & Parking Sensors",
         "es-ES": "Trasera directa — Pilotos LED y sensores"
       }
     },
     {
-      "url": "/cars/audi-q3-35-tdi/exterior/frame_028.jpg",
+      "url": "/cars/audi-q3-35-tdi/exterior/frame_073.jpg",
       "caption": {
         "en": "Passenger Side 3/4 — Alloy Wheels & Bodywork",
         "es-ES": "Lateral derecho 3/4 — Llantas de aleación y carrocería"

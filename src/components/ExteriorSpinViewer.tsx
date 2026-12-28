@@ -87,6 +87,8 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(1);
   const preloadedRef = useRef<Set<string>>(new Set());
+  const decodedCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const lastTickTimeRef = useRef<number | null>(null);
 
@@ -125,21 +127,23 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Progressive preloading throttled to 2 gentle streams with full cleanup on unmount/change
+  // Progressive preloading throttled to 2 gentle streams with decoded bitmap caching for flicker-free scrubbing
   useEffect(() => {
     let cancelled = false;
     const activeTimers = new Set<number>();
     const activeImages = new Set<HTMLImageElement>();
 
     preloadedRef.current.clear();
+    decodedCacheRef.current.clear();
     setLoadedCount(0);
 
+    // Interleaved pyramid order: full 360° coverage arrives quickly even for 96-frame spins
     const order: number[] = [1];
-    for (let i = 1; i <= frameCount; i += 4) {
-      if (!order.includes(i)) order.push(i);
-    }
-    for (let i = 1; i <= frameCount; i++) {
-      if (!order.includes(i)) order.push(i);
+    const stepBase = Math.max(1, Math.round(frameCount / 12));
+    for (const stride of [stepBase, Math.max(1, Math.round(stepBase / 2)), 2, 1]) {
+      for (let i = 1; i <= frameCount; i += stride) {
+        if (!order.includes(i)) order.push(i);
+      }
     }
 
     let count = 0;
@@ -156,7 +160,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
         const tid = window.setTimeout(() => {
           activeTimers.delete(tid);
           worker();
-        }, 20);
+        }, 10);
         activeTimers.add(tid);
         return;
       }
@@ -164,23 +168,32 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
       const img = new Image();
       activeImages.add(img);
 
-      const finish = () => {
+      const finish = (ok: boolean) => {
         activeImages.delete(img);
         img.onload = null;
         img.onerror = null;
         if (cancelled) return;
         preloadedRef.current.add(url);
+        if (ok && img.naturalWidth > 0) {
+          decodedCacheRef.current.set(url, img);
+        }
         count += 1;
         setLoadedCount(count);
         const tid = window.setTimeout(() => {
           activeTimers.delete(tid);
           worker();
-        }, 20);
+        }, 8);
         activeTimers.add(tid);
       };
 
-      img.onload = finish;
-      img.onerror = finish;
+      img.onload = () => {
+        if (typeof img.decode === 'function') {
+          img.decode().then(() => finish(true)).catch(() => finish(true));
+        } else {
+          finish(true);
+        }
+      };
+      img.onerror = () => finish(false);
       img.src = url;
     };
 
@@ -196,6 +209,7 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
         img.removeAttribute('src');
       }
       activeImages.clear();
+      decodedCacheRef.current.clear();
     };
   }, [car.id, car.exterior, frameCount, preferMobile]);
 
@@ -456,6 +470,24 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
     setFrameError(false);
   }, [currentUrl]);
 
+  // Blit pre-decoded bitmap directly onto canvas to eliminate src-swap flicker during fast 360° drags
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !currentUrl) return;
+    const cached = decodedCacheRef.current.get(currentUrl);
+    if (!cached || cached.naturalWidth <= 0) return;
+    if (canvas.width !== cached.naturalWidth || canvas.height !== cached.naturalHeight) {
+      canvas.width = cached.naturalWidth;
+      canvas.height = cached.naturalHeight;
+    }
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(cached, 0, 0);
+    }
+  }, [currentUrl, loadedCount]);
+
+  const hasCachedCanvas = Boolean(currentUrl && decodedCacheRef.current.has(currentUrl));
+
   const allLoaded = loadedCount >= frameCount;
   const loadPct = Math.min(100, Math.round((loadedCount / Math.max(1, frameCount)) * 100));
 
@@ -506,15 +538,26 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
           }}
         >
           {currentUrl && !frameError ? (
-            <img
-              ref={imgRef}
-              src={currentUrl}
-              alt={`${car.year} ${car.make} ${car.model} — ${t.showroom.frameReadout(frame, frameCount)}`}
-              draggable={false}
-              onLoad={() => setHeroLoaded(true)}
-              onError={() => setFrameError(true)}
-              className="h-full w-full object-contain pointer-events-none"
-            />
+            <>
+              <img
+                ref={imgRef}
+                src={currentUrl}
+                alt={`${car.year} ${car.make} ${car.model} — ${t.showroom.frameReadout(frame, frameCount)}`}
+                draggable={false}
+                onLoad={() => setHeroLoaded(true)}
+                onError={() => setFrameError(true)}
+                className={`h-full w-full object-contain pointer-events-none ${
+                  hasCachedCanvas ? 'opacity-0' : 'opacity-100'
+                }`}
+              />
+              <canvas
+                ref={canvasRef}
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${
+                  hasCachedCanvas ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+            </>
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-zinc-400">
               <CarFront className="h-10 w-10 text-[#c8a24f]/60" aria-hidden="true" />
