@@ -173,14 +173,29 @@ export const InteriorPanoramaViewer: React.FC<InteriorPanoramaViewerProps> = ({
   const draggingRef = useRef(false);
   const lastRef = useRef({ x: 0, y: 0 });
 
+  const [autoPitchBounds, setAutoPitchBounds] = useState<{
+    minPitch?: number;
+    maxPitch?: number;
+  }>({});
+  const effectiveBounds = useMemo(() => {
+    if (autoPitchBounds.minPitch === undefined && autoPitchBounds.maxPitch === undefined) {
+      return bounds;
+    }
+    return {
+      ...bounds,
+      minPitch: bounds?.minPitch ?? autoPitchBounds.minPitch,
+      maxPitch: bounds?.maxPitch ?? autoPitchBounds.maxPitch,
+    };
+  }, [bounds, autoPitchBounds]);
+
   // Live refs to avoid stale closures inside PSV event listeners & image probe
   const hotspotsRef = useRef(car.interior.hotspots);
   const showHotspotsRef = useRef(showHotspots);
-  const boundsRef = useRef(bounds);
+  const boundsRef = useRef(effectiveBounds);
   const localizeRef = useRef(localize);
   hotspotsRef.current = car.interior.hotspots;
   showHotspotsRef.current = showHotspots;
-  boundsRef.current = bounds;
+  boundsRef.current = effectiveBounds;
   localizeRef.current = localize;
 
   const toggleHotspots = useCallback(() => {
@@ -316,6 +331,10 @@ export const InteriorPanoramaViewer: React.FC<InteriorPanoramaViewerProps> = ({
           if (analysis.mode === 'panorama') {
             clearImg(img);
             setAutoViews([]);
+            setAutoPitchBounds({
+              minPitch: analysis.suggestedMinPitch,
+              maxPitch: analysis.suggestedMaxPitch,
+            });
             setResolvedMode('panorama');
             return;
           }

@@ -19,6 +19,9 @@ export interface InteriorImageAnalysis {
   /** Sharp horizontal region bounds in [0..100]%; [0, 100] unless blurred wings are detected */
   sharpLeftPct: number;
   sharpRightPct: number;
+  /** Optional auto-detected vertical pitch clamp (radians) when top/bottom pole caps are flat or synthetic */
+  suggestedMinPitch?: number;
+  suggestedMaxPitch?: number;
 }
 
 const MAX_XMP_SCAN_BYTES = 131_072; // 128 KB header slice covers JPEG/WebP/PNG XMP packets
@@ -203,6 +206,77 @@ export function classifyLuminanceGrid(
     }
   }
 
+  let suggestedMinPitch: number | undefined;
+  let suggestedMaxPitch: number | undefined;
+
+  if (luma && w >= 64 && h >= 32 && luma.length >= w * h) {
+    // Per-row gradient energy detects smooth/synthetic zenith or nadir caps automatically
+    const rowGrad = new Float32Array(h);
+    const xStep = Math.max(1, Math.floor(w / 128));
+    for (let y = 0; y < h - 1; y++) {
+      let sum = 0;
+      let samples = 0;
+      for (let x = 0; x < w - 1; x += xStep) {
+        const idx = y * w + x;
+        sum += Math.abs(luma[idx + 1] - luma[idx]) + Math.abs(luma[idx + w] - luma[idx]);
+        samples += 1;
+      }
+      rowGrad[y] = samples > 0 ? sum / samples : 0;
+    }
+
+    const hStart = Math.floor(h * 0.35);
+    const hEnd = Math.ceil(h * 0.65);
+    let hSum = 0;
+    for (let y = hStart; y < hEnd; y++) hSum += rowGrad[y];
+    const horizonEnergy = hSum / Math.max(1, hEnd - hStart);
+
+    if (horizonEnergy > 2.0) {
+      const capThresh = horizonEnergy * 0.14;
+      const topLimit = Math.floor(h * 0.42);
+      const botLimit = Math.ceil(h * 0.58);
+      // Require a solid run of sharp rows to avoid triggering on a tiny highlight
+      const runNeed = Math.max(2, Math.floor(h * 0.02));
+
+      let topCapEnd = 0;
+      let topRun = 0;
+      for (let y = 1; y < topLimit; y++) {
+        if (rowGrad[y] >= capThresh) {
+          topRun += 1;
+          if (topRun >= runNeed) {
+            topCapEnd = y - runNeed + 1;
+            break;
+          }
+        } else {
+          topRun = 0;
+        }
+      }
+
+      let botCapStart = h - 1;
+      let botRun = 0;
+      for (let y = h - 2; y > botLimit; y--) {
+        if (rowGrad[y] >= capThresh) {
+          botRun += 1;
+          if (botRun >= runNeed) {
+            botCapStart = y + runNeed - 1;
+            break;
+          }
+        } else {
+          botRun = 0;
+        }
+      }
+
+      // Apply safe pitch clamp (with ~0.30 rad half-FOV margin) whenever a pole cap exceeds 12% of image height
+      if (topCapEnd > h * 0.12) {
+        const edgePitch = (0.5 - topCapEnd / h) * Math.PI;
+        suggestedMaxPitch = Number(clamp(edgePitch - 0.3, -0.1, 1.05).toFixed(2));
+      }
+      if (h - 1 - botCapStart > h * 0.12) {
+        const edgePitch = (0.5 - botCapStart / h) * Math.PI;
+        suggestedMinPitch = Number(clamp(edgePitch + 0.3, -1.05, 0.1).toFixed(2));
+      }
+    }
+  }
+
   return {
     mode: 'panorama',
     reason: 'true-equirectangular',
@@ -210,6 +284,8 @@ export function classifyLuminanceGrid(
     height: origH,
     sharpLeftPct: 0,
     sharpRightPct: 100,
+    ...(suggestedMinPitch !== undefined ? { suggestedMinPitch } : {}),
+    ...(suggestedMaxPitch !== undefined ? { suggestedMaxPitch } : {}),
   };
 }
 

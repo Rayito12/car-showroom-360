@@ -100,6 +100,28 @@ describe('classifyLuminanceGrid', () => {
     });
   });
 
+  it('auto-clamps pitch when top and bottom pole bands are flat synthetic caps', () => {
+    const w = 256;
+    const h = 128;
+    const luma = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        // Flat top (y < 36) and flat bottom (y > 96), sharp textured ring in middle
+        if (y < 36 || y > 96) {
+          luma[y * w + x] = 140;
+        } else {
+          luma[y * w + x] = ((x * 29 + y * 17) & 1) === 0 ? 50 : 210;
+        }
+      }
+    }
+    const result = classifyLuminanceGrid(luma, w, h, 4096, 2048);
+    expect(result.mode).toBe('panorama');
+    expect(result.suggestedMaxPitch).toBeDefined();
+    expect(result.suggestedMinPitch).toBeDefined();
+    expect(result.suggestedMaxPitch!).toBeLessThan(0.5);
+    expect(result.suggestedMinPitch!).toBeGreaterThan(-0.6);
+  });
+
   it('honors GPano XMP override for full equirectangular panoramas >= 1200px', () => {
     const result = classifyLuminanceGrid(null, 256, 128, 4096, 2048, true);
     expect(result).toMatchObject({

@@ -407,10 +407,10 @@ export const ExteriorSpinViewer: React.FC<ExteriorSpinViewerProps> = ({
       // Pan mode while zoomed in
       setPan((prev) => clampPan(prev.x + dx, prev.y + dy, zoom));
     } else if (frameCount > 1) {
-      // 360° orbit scrub
+      // Turntable 360° spin: dragging right turns the car right in front of the user
       const stageWidth = stageRef.current?.clientWidth ?? 800;
       const sensitivity = frameCount / Math.max(360, stageWidth * 0.72);
-      const deltaFrames = -dx * sensitivity;
+      const deltaFrames = dx * sensitivity;
       floatFrameRef.current += deltaFrames;
       velocityRef.current = deltaFrames * 0.85;
       const next = wrapFrame(floatFrameRef.current);

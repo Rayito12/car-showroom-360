@@ -370,7 +370,12 @@
           "es-ES": "Habitáculo de 5 plazas con amplio espacio para las piernas, cuero negro, reposabrazos central abatible, salidas de aire traseras e ISOFIX."
         }
       }
-    ]
+    ],
+    "bounds": {
+      "minPitch": -0.36,
+      "maxPitch": 0.24,
+      "maxFov": 65
+    }
   },
   "gallery": [
     {
