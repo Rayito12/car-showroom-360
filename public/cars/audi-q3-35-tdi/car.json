@@ -372,9 +372,9 @@
       }
     ],
     "bounds": {
-      "minPitch": -0.36,
-      "maxPitch": 0.24,
-      "maxFov": 65
+      "minPitch": -0.95,
+      "maxPitch": 0.72,
+      "maxFov": 75
     }
   },
   "gallery": [
