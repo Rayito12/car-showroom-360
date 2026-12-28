@@ -5,7 +5,7 @@
   "model": "Q3 35 TDI",
   "year": 2021,
   "trim": "S tronic · Virtual Cockpit · LED",
-  "priceEur": 29900,
+  "priceEur": 28500,
   "mileageKm": 58500,
   "powerHp": 150,
   "drivetrain": {
@@ -33,7 +33,7 @@
   },
   "heroFrame": "/cars/audi-q3-35-tdi/exterior/frame_001.jpg",
   "exterior": {
-    "frameCount": 4,
+    "frameCount": 36,
     "framePattern": "/cars/audi-q3-35-tdi/exterior/frame_{index}.jpg",
     "previewFrameUrl": "/cars/audi-q3-35-tdi/exterior/preview.jpg",
     "initialFrame": 1,
@@ -55,20 +55,32 @@
       },
       "keyframes": {
         "1": [
-          66,
-          38
+          56,
+          26
         ],
-        "2": [
-          33,
-          35
+        "7": [
+          55,
+          28
         ],
-        "3": [
-          62,
-          37
+        "13": [
+          42,
+          26
         ],
-        "4": [
+        "19": [
           50,
-          42
+          28
+        ],
+        "25": [
+          56,
+          26
+        ],
+        "31": [
+          24,
+          24
+        ],
+        "36": [
+          56,
+          26
         ]
       }
     },
@@ -126,12 +138,12 @@
         }
       ],
       "position": [
-        52,
-        31
+        35,
+        40
       ],
       "visibleFrames": [
-        1,
-        1
+        29,
+        34
       ]
     },
     {
@@ -188,12 +200,12 @@
         }
       ],
       "position": [
-        53,
-        43
+        68,
+        38
       ],
       "visibleFrames": [
-        1,
-        2
+        5,
+        10
       ]
     },
     {
@@ -240,12 +252,12 @@
         }
       ],
       "position": [
-        63,
-        52
+        40,
+        36
       ],
       "visibleFrames": [
-        3,
-        3
+        22,
+        27
       ]
     },
     {
@@ -292,50 +304,24 @@
         }
       ],
       "position": [
-        45,
-        70
+        50,
+        72
       ],
       "visibleFrames": [
-        3,
-        4
+        16,
+        22
       ]
     }
   ],
   "interior": {
     "panoramaUrl": "/cars/audi-q3-35-tdi/interior/cabin_360.jpg",
-    "defaultYaw": 0.35,
-    "defaultPitch": -0.04,
+    "defaultYaw": 2.15,
+    "defaultPitch": -0.18,
     "hotspots": [
       {
-        "id": "int-seats",
-        "yaw": -0.69,
-        "pitch": -0.16,
-        "title": {
-          "en": "Black Leather Heated Seats",
-          "es-ES": "Asientos Calefactables en Cuero Negro"
-        },
-        "description": {
-          "en": "Spotless black leather front seats with firm side bolsters, center sliding armrest, and multi-stage seat heating.",
-          "es-ES": "Asientos delanteros impecables en cuero negro con sujeción lateral, reposabrazos central y calefacción regulable."
-        }
-      },
-      {
-        "id": "int-console",
-        "yaw": 1.26,
-        "pitch": -0.44,
-        "title": {
-          "en": "7-Speed S tronic Console",
-          "es-ES": "Consola S tronic de 7 Velocidades"
-        },
-        "description": {
-          "en": "Smooth 7-speed S tronic dual-clutch automatic selector alongside MMI rotary controls, dual USB ports, and electronic parking brake.",
-          "es-ES": "Selector del cambio automático de doble embrague S tronic de 7 velocidades junto a mando giratorio, doble USB y freno de mano electrónico."
-        }
-      },
-      {
         "id": "int-cockpit",
-        "yaw": 1.45,
-        "pitch": 0.5,
+        "yaw": 1.79,
+        "pitch": -0.26,
         "title": {
           "en": "Multifunction Wheel & Virtual Cockpit",
           "es-ES": "Volante Multifunción y Virtual Cockpit"
@@ -344,234 +330,45 @@
           "en": "Ergonomic leather steering wheel giving direct access to the digital Audi Virtual Cockpit, phone, media, and driver assistance.",
           "es-ES": "Volante ergonómico en cuero con acceso directo al cuadro digital Audi Virtual Cockpit, teléfono, multimedia y asistentes de conducción."
         }
-      }
-    ],
-    "bounds": {
-      "minYaw": -0.95,
-      "maxYaw": 0.95,
-      "minPitch": -0.35,
-      "maxPitch": 0.35,
-      "maxFov": 68
-    },
-    "views": [
-      {
-        "id": "front-cabin",
-        "url": "/cars/audi-q3-35-tdi/details/cabin-front.jpg",
-        "label": {
-          "en": "Front Leather Cabin",
-          "es-ES": "Cabina Delantera en Cuero"
-        },
-        "hotspots": [
-          {
-            "id": "fc-seats",
-            "x": 34,
-            "y": 58,
-            "title": {
-              "en": "Black Leather Heated Seats",
-              "es-ES": "Asientos Calefactables en Cuero Negro"
-            },
-            "description": {
-              "en": "Spotless full black leather front seats with firm side bolsters, sliding center armrest, and multi-stage seat heating.",
-              "es-ES": "Asientos delanteros impecables en cuero negro con buena sujeción lateral, reposabrazos central deslizante y calefacción regulable."
-            }
-          },
-          {
-            "id": "fc-console",
-            "x": 77,
-            "y": 67,
-            "title": {
-              "en": "7-Speed S tronic Selector",
-              "es-ES": "Selector S tronic 7 Vel."
-            },
-            "description": {
-              "en": "Smooth 7-speed S tronic dual-clutch automatic transmission alongside the rotary MMI control and electronic parking brake.",
-              "es-ES": "Cambio automático de doble embrague S tronic de 7 velocidades junto al mando giratorio MMI y freno de estacionamiento electrónico."
-            }
-          },
-          {
-            "id": "fc-wheel",
-            "x": 83,
-            "y": 35,
-            "title": {
-              "en": "Multifunction Steering Wheel",
-              "es-ES": "Volante Multifunción"
-            },
-            "description": {
-              "en": "Leather-wrapped multifunction wheel controlling Audi Virtual Cockpit, phone calls, audio, and driver-assistance shortcuts.",
-              "es-ES": "Volante multifunción tapizado en cuero con mandos directos para Audi Virtual Cockpit, teléfono, audio y asistentes."
-            }
-          }
-        ]
       },
       {
-        "id": "driver-cockpit",
-        "url": "/cars/audi-q3-35-tdi/details/cockpit.jpg",
-        "label": {
-          "en": "Virtual Cockpit & Driver",
-          "es-ES": "Virtual Cockpit y Conductor"
+        "id": "int-console",
+        "yaw": 2.4,
+        "pitch": -0.48,
+        "title": {
+          "en": "7-Speed S tronic & Climate Console",
+          "es-ES": "Consola S tronic 7 Vel. y Climatizador"
         },
-        "hotspots": [
-          {
-            "id": "dc-cluster",
-            "x": 32,
-            "y": 35,
-            "title": {
-              "en": "Audi Virtual Cockpit",
-              "es-ES": "Audi Virtual Cockpit"
-            },
-            "description": {
-              "en": "High-resolution digital instrument cluster showing speed, navigation, fuel telemetry, and assistance alerts right in your line of sight.",
-              "es-ES": "Cuadro digital de alta resolución con velocidad, navegación, datos de consumo y avisos de asistencia en tu línea de visión."
-            }
-          },
-          {
-            "id": "dc-shifter",
-            "x": 68,
-            "y": 43,
-            "title": {
-              "en": "7-Speed S tronic Gearbox",
-              "es-ES": "Cambio Automático S tronic"
-            },
-            "description": {
-              "en": "Crisp 7-speed dual-clutch gearbox paired with the efficient 2.0 TDI 150 HP engine (front-wheel drive).",
-              "es-ES": "Cambio automático de doble embrague de 7 marchas combinado con el eficiente motor 2.0 TDI de 150 CV (tracción delantera)."
-            }
-          },
-          {
-            "id": "dc-dgt",
-            "x": 63,
-            "y": 16,
-            "title": {
-              "en": "Spanish DGT Label C",
-              "es-ES": "Etiqueta Ambiental DGT C"
-            },
-            "description": {
-              "en": "Green DGT C environmental badge affixed to the windshield, valid for regulated access in Madrid and Spanish urban zones.",
-              "es-ES": "Distintivo ambiental verde C de la DGT en el parabrisas, apto para circular en zonas de bajas emisiones de Madrid."
-            }
-          }
-        ]
+        "description": {
+          "en": "Smooth 7-speed S tronic dual-clutch automatic selector paired with dual-zone climate controls, MMI touchscreen, and dual USB ports.",
+          "es-ES": "Selector del cambio automático de doble embrague S tronic de 7 velocidades junto al climatizador bizona, pantalla MMI y doble USB."
+        }
       },
       {
-        "id": "mmi-navigation",
-        "url": "/cars/audi-q3-35-tdi/details/mmi-nav.jpg",
-        "label": {
-          "en": "MMI Nav & Climate",
-          "es-ES": "MMI Nav y Climatizador"
+        "id": "int-seats",
+        "yaw": 1.57,
+        "pitch": -0.66,
+        "title": {
+          "en": "Black Leather Heated Front Seats",
+          "es-ES": "Asientos Delanteros Calefactables en Cuero"
         },
-        "hotspots": [
-          {
-            "id": "mmi-screen",
-            "x": 52,
-            "y": 37,
-            "title": {
-              "en": "MMI Navigation Plus (LTE)",
-              "es-ES": "MMI Navegación Plus (LTE)"
-            },
-            "description": {
-              "en": "Responsive color touchscreen featuring integrated European navigation, live traffic alerts, Bluetooth audio, and LTE connectivity.",
-              "es-ES": "Pantalla táctil a color con navegación integrada, tráfico en tiempo real, audio Bluetooth y conectividad LTE."
-            }
-          },
-          {
-            "id": "mmi-climate",
-            "x": 24,
-            "y": 63,
-            "title": {
-              "en": "Dual-Zone Climate & Heated Seats",
-              "es-ES": "Climatizador Bizona y Calefacción"
-            },
-            "description": {
-              "en": "Tactile rotary dual-zone automatic climate dials with independent driver and passenger seat-heating buttons.",
-              "es-ES": "Mandos giratorios táctiles del climatizador automático bizona con botones independientes de asientos calefactables."
-            }
-          },
-          {
-            "id": "mmi-usb",
-            "x": 69,
-            "y": 86,
-            "title": {
-              "en": "Dual USB Ports & Start/Stop",
-              "es-ES": "Doble Puerto USB y Start/Stop"
-            },
-            "description": {
-              "en": "Two illuminated front console USB ports for smartphone charging/media below the ESC Off, Start/Stop, and parking aid bar.",
-              "es-ES": "Dos puertos USB iluminados en la consola delantera bajo la barra de control ESC, Start/Stop y sensores."
-            }
-          }
-        ]
+        "description": {
+          "en": "Spotless black leather front seats with firm side bolsters, center sliding armrest, and multi-stage seat heating.",
+          "es-ES": "Asientos delanteros impecables en cuero negro con sujeción lateral, reposabrazos central y calefacción regulable."
+        }
       },
       {
-        "id": "parking-aid",
-        "url": "/cars/audi-q3-35-tdi/details/parking-aid.jpg",
-        "label": {
-          "en": "Parking Aid System",
-          "es-ES": "Sensores de Aparcamiento"
+        "id": "int-rear",
+        "yaw": -1.04,
+        "pitch": -0.28,
+        "title": {
+          "en": "Spacious Rear Leather Bench",
+          "es-ES": "Amplia Banqueta Trasera en Cuero"
         },
-        "hotspots": [
-          {
-            "id": "pa-display",
-            "x": 55,
-            "y": 48,
-            "title": {
-              "en": "Front & Rear Optical Parking Aid",
-              "es-ES": "Ayuda al Aparcamiento Del. y Tras."
-            },
-            "description": {
-              "en": "Real-time top-down acoustic and optical proximity sectors on the MMI screen with trajectory warnings for tight city maneuvers.",
-              "es-ES": "Sectores ópticos y acústicos delanteros y traseros en tiempo real con aviso de control de trayectoria para maniobras urbanas."
-            }
-          },
-          {
-            "id": "pa-menu",
-            "x": 21,
-            "y": 59,
-            "title": {
-              "en": "Vehicle & Media Controls",
-              "es-ES": "Menú Vehículo y Multimedia"
-            },
-            "description": {
-              "en": "Tile-based MMI menu offering one-tap access to Media, Phone, Vehicle settings, and saved Favorites.",
-              "es-ES": "Menú MMI por accesos directos a Medios, Teléfono, ajustes del Vehículo y Favoritos."
-            }
-          }
-        ]
-      },
-      {
-        "id": "rear-seats",
-        "url": "/cars/audi-q3-35-tdi/details/rear-seats.jpg",
-        "label": {
-          "en": "Rear Leather Bench",
-          "es-ES": "Banqueta Trasera en Cuero"
-        },
-        "hotspots": [
-          {
-            "id": "rs-bench",
-            "x": 28,
-            "y": 56,
-            "title": {
-              "en": "5-Seat Black Leather & ISOFIX",
-              "es-ES": "5 Plazas en Cuero Negro e ISOFIX"
-            },
-            "description": {
-              "en": "Clean, spacious rear bench finished in durable black leather with generous legroom, fold-down center armrest, and ISOFIX anchors.",
-              "es-ES": "Amplia banqueta trasera impecable en cuero negro con gran espacio para las piernas, reposabrazos abatible y anclajes ISOFIX."
-            }
-          },
-          {
-            "id": "rs-vents",
-            "x": 51,
-            "y": 41,
-            "title": {
-              "en": "Dedicated Rear Climate Vents",
-              "es-ES": "Salidas de Aire Traseras"
-            },
-            "description": {
-              "en": "Adjustable rear passenger ventilation outlets mounted at the back of the center console for comfortable long-distance travel.",
-              "es-ES": "Salidas de aire regulables para las plazas traseras integradas en la consola central para mayor confort en viaje."
-            }
-          }
-        ]
+        "description": {
+          "en": "Clean 5-seat cabin with generous rear legroom, full black leather upholstery, folding center armrest, rear air vents, and ISOFIX.",
+          "es-ES": "Habitáculo de 5 plazas con amplio espacio para las piernas, cuero negro, reposabrazos central abatible, salidas de aire traseras e ISOFIX."
+        }
       }
     ]
   },
@@ -584,24 +381,24 @@
       }
     },
     {
-      "url": "/cars/audi-q3-35-tdi/exterior/frame_002.jpg",
+      "url": "/cars/audi-q3-35-tdi/exterior/frame_010.jpg",
       "caption": {
-        "en": "Front-Right 3/4 — Singleframe Grille & LEDs",
-        "es-ES": "Frontal derecho 3/4 — Parrilla Singleframe y faros LED"
+        "en": "Driver Side Profile — Windows & Mirrors",
+        "es-ES": "Perfil lateral conductor — Ventanillas y espejos"
       }
     },
     {
-      "url": "/cars/audi-q3-35-tdi/exterior/frame_003.jpg",
-      "caption": {
-        "en": "Rear-Right 3/4 — Q3 35 TDI Badging",
-        "es-ES": "Trasera derecha 3/4 — Emblemas Q3 35 TDI"
-      }
-    },
-    {
-      "url": "/cars/audi-q3-35-tdi/exterior/frame_004.jpg",
+      "url": "/cars/audi-q3-35-tdi/exterior/frame_019.jpg",
       "caption": {
         "en": "Direct Rear — LED Taillights & Parking Sensors",
         "es-ES": "Trasera directa — Pilotos LED y sensores"
+      }
+    },
+    {
+      "url": "/cars/audi-q3-35-tdi/exterior/frame_028.jpg",
+      "caption": {
+        "en": "Passenger Side 3/4 — Alloy Wheels & Bodywork",
+        "es-ES": "Lateral derecho 3/4 — Llantas de aleación y carrocería"
       }
     },
     {
@@ -639,5 +436,7 @@
         "es-ES": "Banqueta trasera en cuero y salidas de aire"
       }
     }
-  ]
+  ],
+  "financedPriceEur": 25000,
+  "environmentalBadge": "ECO"
 }
